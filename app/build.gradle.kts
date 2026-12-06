@@ -18,7 +18,11 @@ android {
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "1.0.0"
         // The S25 FE and the Tab S6 are both 64-bit ARM.
-        ndk { abiFilters += "arm64-v8a" }
+        ndk {
+            abiFilters += "arm64-v8a"
+            // For local emulator tests only: -PextraAbi=x86_64
+            (project.findProperty("extraAbi") as String?)?.let { abiFilters += it }
+        }
     }
 
     externalNativeBuild {

@@ -1,8 +1,9 @@
 .gradle/
-build/
+/build/
+/app/build/
+/build-host/
+.cxx/
 local.properties
 .idea/
 *.iml
 .DS_Store
-build-host/
-.cxx/
