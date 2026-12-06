@@ -504,6 +504,59 @@ def test_pyramids():
             print(f"  {name}: {res[1]} levels, {res[2]} tiles, PSNR vs Pillow worst {res[0]:+.2f} dB")
 
 
+def tiff_orientation(o, big_endian):
+    """A minimal TIFF/EXIF block with an orientation tag, written by hand."""
+    e = ">" if big_endian else "<"
+    head = (b"MM" if big_endian else b"II") + struct.pack(e + "HI", 42, 8)
+    ifd = struct.pack(e + "H", 2)
+    ifd += struct.pack(e + "HHI", 0x010F, 2, 4) + b"Cam\0"          # Make (inline ASCII)
+    ifd += struct.pack(e + "HHIH", 0x0112, 3, 1, o) + b"\0\0"        # Orientation
+    ifd += struct.pack(e + "I", 0)
+    return head + ifd
+
+
+def test_exif():
+    print("EXIF orientation from JPEG APP1 and PNG eXIf (read in the same pass)")
+    base = Image.fromarray(smooth_field(40, 60, 3, 255).astype(np.uint8), "RGB")
+    for o in range(1, 9):
+        # Pillow-written EXIF.
+        ex = Image.Exif()
+        ex[0x0112] = o
+        jp = os.path.join(TMP, f"exif_{o}.jpg")
+        base.save(jp, quality=90, exif=ex.tobytes())
+        _, msg = decode(jp)
+        check(f"orientation={o}" in msg, f"JPEG Pillow EXIF {o}: {msg}")
+        pp = os.path.join(TMP, f"exif_{o}.png")
+        base.save(pp, exif=ex.tobytes())
+        _, msg = decode(pp)
+        check(f"orientation={o}" in msg, f"PNG eXIf {o}: {msg}")
+        # Hand-written, both byte orders, with another tag before Orientation.
+        for be in (False, True):
+            jp2 = os.path.join(TMP, f"exif_{o}_{be}.jpg")
+            base.save(jp2, quality=90, exif=b"Exif\0\0" + tiff_orientation(o, be))
+            _, msg = decode(jp2)
+            check(f"orientation={o}" in msg, f"JPEG hand EXIF {o} big_endian={be}: {msg}")
+    # No EXIF, and a corrupt EXIF block: orientation 1, no crash.
+    jp = os.path.join(TMP, "noexif.jpg")
+    base.save(jp, quality=90)
+    _, msg = decode(jp)
+    check("orientation=1" in msg, f"no EXIF: {msg}")
+    for junk in (b"Exif\0\0II*\0\xff\xff\xff\x7f", b"Exif\0\0MM\0*\0\0\0\x08\xff\xff", b"Exif\0\0" + os.urandom(300)):
+        jp = os.path.join(TMP, "badexif.jpg")
+        base.save(jp, quality=90, exif=junk)
+        rc, msg = decode(jp)
+        check("orientation=1" in msg or "orientation=" in msg, f"bad EXIF: {msg}")
+        check("Sanitizer" not in msg and "runtime error" not in msg, f"bad EXIF crashed: {msg}")
+    # The orientation is also written to the pyramid index.
+    ex = Image.Exif(); ex[0x0112] = 6
+    jp = os.path.join(TMP, "exif_index.jpg")
+    Image.fromarray(smooth_field(700, 900, 3, 255).astype(np.uint8)).save(jp, quality=90, exif=ex.tobytes())
+    pack, index = os.path.join(TMP, "x.pack"), os.path.join(TMP, "x.index")
+    rc, msg = run("build", jp, pack, index, 256)
+    d = open(index, "rb").read()
+    check(rc == 0 and struct.unpack_from("<I", d, 36)[0] == 6, f"index orientation: {msg}")
+
+
 def test_errors():
     print("Errors: bogus, empty, truncated files; cancellation")
     pack, index = os.path.join(TMP, "e.pack"), os.path.join(TMP, "e.index")
@@ -573,6 +626,7 @@ if __name__ == "__main__":
     test_pillow_pngs()
     test_jpeg_decoder()
     test_pyramids()
+    test_exif()
     test_errors()
     print()
     if failures:

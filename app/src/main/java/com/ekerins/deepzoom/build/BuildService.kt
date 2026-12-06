@@ -104,7 +104,7 @@ class BuildService : Service() {
             val eta = j.etaMs?.let { " · about ${formatDuration(it)} left" } ?: ""
             b.setContentTitle("Building tiles: ${j.name}")
                 .setContentText("$pct%$eta")
-                .setProgress(1000, (j.fraction * 1000).toInt(), j.totalTiles == 0L)
+                .setProgress(1000, (j.fraction * 1000).toInt(), !j.measurable)
             val cancel = Intent(this, BuildService::class.java).setAction(ACTION_CANCEL).putExtra(EXTRA_KEY, j.key)
             b.addAction(
                 0, "Cancel",

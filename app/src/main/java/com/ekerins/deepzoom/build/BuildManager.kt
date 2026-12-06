@@ -46,13 +46,20 @@ data class JobState(
 ) {
     val active get() = status == JobStatus.QUEUED || status == JobStatus.RUNNING
 
-    /** Fraction done: tiles written, which follows the rows decoded closely. */
+    /**
+     * Fraction done: the average of rows read (moves from the very start) and
+     * tiles written (lags by up to a band of rows, but reaches 1 only when done).
+     */
     val fraction: Float
         get() = when {
             status == JobStatus.DONE -> 1f
-            totalTiles > 0 -> (tilesDone.toFloat() / totalTiles).coerceIn(0f, 1f)
+            totalRows > 0 && totalTiles > 0 ->
+                ((rowsDone.toFloat() / totalRows + tilesDone.toFloat() / totalTiles) / 2f).coerceIn(0f, 1f)
             else -> 0f
         }
+
+    /** True once there is real progress to show as a percentage. */
+    val measurable get() = status == JobStatus.RUNNING && totalTiles > 0 && (rowsDone > 0 || tilesDone > 0)
 }
 
 /**
@@ -63,9 +70,7 @@ object BuildManager {
     const val TILE_SIZE = 512
     const val JPEG_QUALITY = 90
 
-    private class Request(
-        val key: String, val uri: Uri, val info: SourceInfo, val pfd: ParcelFileDescriptor, val orientation: Int,
-    )
+    private class Request(val key: String, val uri: Uri, val info: SourceInfo, val pfd: ParcelFileDescriptor)
 
     private lateinit var app: Context
     private lateinit var library: Library
@@ -90,7 +95,7 @@ object BuildManager {
     fun isActive(key: String) = _jobs.value[key]?.active == true
 
     /** Queue a build. The file descriptor is owned (and closed) by the manager from here on. */
-    fun enqueue(key: String, uri: Uri, info: SourceInfo, pfd: ParcelFileDescriptor, orientation: Int) {
+    fun enqueue(key: String, uri: Uri, info: SourceInfo, pfd: ParcelFileDescriptor) {
         if (isActive(key)) {
             pfd.close()
             return
@@ -98,7 +103,7 @@ object BuildManager {
         cancelled.remove(key)
         _jobs.update { it + (key to JobState(key, info.name, info.size, JobStatus.QUEUED)) }
         ContextCompat.startForegroundService(app, Intent(app, BuildService::class.java))
-        queue.trySend(Request(key, uri, info, pfd, orientation))
+        queue.trySend(Request(key, uri, info, pfd))
     }
 
     fun cancel(key: String) {
@@ -148,13 +153,15 @@ object BuildManager {
         set(key) { it.copy(status = JobStatus.RUNNING) }
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
         val wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "DeepZoom:build").apply { acquire(2 * 60 * 60 * 1000L) }
-        val p = LongArray(12)
+        val p = LongArray(NativeBuilder.P_COUNT)
         var smoothedEta: Double? = null
         fun publish() {
             NativeBuilder.progress(h, p)
             val elapsed = SystemClock.elapsedRealtime() - start
             val total = p[NativeBuilder.P_TOTAL_TILES]
-            val f = if (total > 0) p[NativeBuilder.P_TILES].toDouble() / total else 0.0
+            val rows = p[NativeBuilder.P_TOTAL_ROWS]
+            val f = if (total > 0 && rows > 0)
+                (p[NativeBuilder.P_ROWS].toDouble() / rows + p[NativeBuilder.P_TILES].toDouble() / total) / 2 else 0.0
             if (f > 0.02 && elapsed > 1500) {
                 val raw = elapsed * (1 - f) / f
                 smoothedEta = smoothedEta?.let { 0.8 * it + 0.2 * raw } ?: raw
@@ -198,7 +205,8 @@ object BuildManager {
                     width = p[NativeBuilder.P_WIDTH].toInt(), height = p[NativeBuilder.P_HEIGHT].toInt(),
                     format = if (p[NativeBuilder.P_FORMAT] == 2L) "PNG" else "JPEG",
                     hasAlpha = p[NativeBuilder.P_ALPHA] != 0L, isGray = p[NativeBuilder.P_GRAY] != 0L,
-                    progressive = p[NativeBuilder.P_PROGRESSIVE] != 0L, orientation = req.orientation,
+                    progressive = p[NativeBuilder.P_PROGRESSIVE] != 0L,
+                    orientation = p[NativeBuilder.P_ORIENTATION].toInt().coerceIn(1, 8),
                     levels = p[NativeBuilder.P_LEVELS].toInt(), tileSize = TILE_SIZE,
                     tiles = p[NativeBuilder.P_TOTAL_TILES], packBytes = pack.length(),
                     buildSeconds = elapsed / 1000.0, builtAt = now, lastOpened = now,

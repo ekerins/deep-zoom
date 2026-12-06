@@ -29,10 +29,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -94,7 +98,6 @@ import com.ekerins.deepzoom.viewer.TileStore
 import com.ekerins.deepzoom.viewer.ViewMath
 import com.ekerins.deepzoom.viewer.ViewerState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
@@ -122,6 +125,25 @@ fun ViewerScreen(vm: AppViewModel, key: String) {
     }
 }
 
+/** Shown the instant a picture is chosen, until its tiles open or start building. */
+@Composable
+fun OpeningScreen(name: String?) {
+    Box(Modifier.fillMaxSize().background(Color.Black).padding(32.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.widthIn(max = 480.dp)) {
+            CircularProgressIndicator(color = Accent, modifier = Modifier.size(44.dp))
+            Spacer(Modifier.height(20.dp))
+            Text("Opening image…", style = MaterialTheme.typography.titleMedium)
+            if (name != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    name, color = TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun Message(title: String, text: String, onBack: () -> Unit) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -139,19 +161,13 @@ private fun Message(title: String, text: String, onBack: () -> Unit) {
 
 @Composable
 private fun BuildProgress(job: JobState, onCancel: () -> Unit, onBack: () -> Unit) {
-    // Quick builds go straight to the picture; progress only appears if it takes a moment.
-    var show by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(700)
-        show = true
-    }
     val view = LocalView.current
     DisposableEffect(Unit) {
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
     }
     Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
-        AnimatedVisibility(show, enter = fadeIn(), exit = fadeOut()) {
+        run {
             Column(
                 Modifier.widthIn(max = 520.dp).padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -171,7 +187,7 @@ private fun BuildProgress(job: JobState, onCancel: () -> Unit, onBack: () -> Uni
                 } else "Reading the file…"
                 Text(desc, color = TextSecondary, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(24.dp))
-                val determinate = job.status == JobStatus.RUNNING && job.totalTiles > 0 && job.tilesDone > 0
+                val determinate = job.measurable
                 if (determinate) {
                     LinearProgressIndicator(progress = { job.fraction }, modifier = Modifier.fillMaxWidth().height(6.dp))
                 } else {
@@ -181,7 +197,7 @@ private fun BuildProgress(job: JobState, onCancel: () -> Unit, onBack: () -> Uni
                 Row(Modifier.fillMaxWidth()) {
                     Text(
                         when {
-                            job.status == JobStatus.QUEUED -> "Waiting for another picture to finish"
+                            job.status == JobStatus.QUEUED -> "Waiting to start…"
                             job.phase == NativeBuilder.PHASE_FINISHING -> "Finishing…"
                             determinate -> "${(job.fraction * 100).toInt()}%"
                             job.progressive && job.width > 0 -> "Decoding the whole file first…"
@@ -316,7 +332,8 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
             Row(
                 Modifier.fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                    .statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp),
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
@@ -333,7 +350,9 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
             val zoomedIn = state.t.scale > state.fitScale * 1.3f
             AnimatedVisibility(
                 overlays && zoomedIn, enter = fadeIn(), exit = fadeOut(),
-                modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 60.dp, end = 12.dp),
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
+                    .padding(top = 60.dp, end = 12.dp),
             ) {
                 MiniMap(state, st)
             }
@@ -343,7 +362,10 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
             Row(
                 Modifier.fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
-                    .navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.safeBottom),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val level = ViewMath.chooseLevel(state.t.scale, meta.levels)

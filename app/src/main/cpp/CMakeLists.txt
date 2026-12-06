@@ -40,6 +40,7 @@ add_library(deepzoom SHARED
     jpeg_src.c
     png_src.c
     encode.c
+    exif.c
 )
 add_dependencies(deepzoom libjpeg_turbo)
 target_include_directories(deepzoom PRIVATE ${JPEG_PREFIX}/install/include)

@@ -26,6 +26,8 @@ object NativeBuilder {
     const val P_FORMAT = 9
     const val P_PROGRESSIVE = 10
     const val P_LEVELS = 11
+    const val P_ORIENTATION = 12
+    const val P_COUNT = 13
 
     @JvmStatic external fun create(): Long
     @JvmStatic external fun destroy(handle: Long)

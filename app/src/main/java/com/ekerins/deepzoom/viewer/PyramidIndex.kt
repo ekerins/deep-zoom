@@ -26,6 +26,7 @@ class PyramidIndex(
     val isGray: Boolean,
     val format: Int,
     val progressive: Boolean,
+    val orientation: Int,
     val levels: List<LevelInfo>,
 ) {
     val tileCount: Long get() = levels.sumOf { it.tilesX.toLong() * it.tilesY }
@@ -51,7 +52,7 @@ class PyramidIndex(
             val flags = b.int
             val format = b.int
             val progressive = b.int
-            b.int // reserved
+            val orientation = b.int.takeIf { it in 1..8 } ?: 1
             require(width > 0 && height > 0 && tile > 0 && nLevels in 1..40) { "Corrupt index" }
             val levels = ArrayList<LevelInfo>(nLevels)
             repeat(nLevels) {
@@ -70,7 +71,7 @@ class PyramidIndex(
                 levels.add(LevelInfo(w, h, tx, ty, offsets, lengths))
             }
             return PyramidIndex(
-                width, height, tile, (flags and 1) != 0, (flags and 2) != 0, format, progressive != 0, levels,
+                width, height, tile, (flags and 1) != 0, (flags and 2) != 0, format, progressive != 0, orientation, levels,
             )
         }
     }

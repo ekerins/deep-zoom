@@ -260,7 +260,7 @@ static int write_index(Ctx *c, const char *path, const RowSource *src) {
     le32(h + 24, (uint32_t)((c->has_alpha ? 1 : 0) | (c->is_gray ? 2 : 0)));
     le32(h + 28, (uint32_t)src->format);
     le32(h + 32, (uint32_t)src->progressive);
-    le32(h + 36, 0);
+    le32(h + 36, (uint32_t)src->orientation);
     int ok = fwrite(h, 1, 40, f) == 40;
     for (int L = 0; ok && L < c->nlevels; L++) {
         Level *lv = &c->lv[L];
@@ -336,6 +336,7 @@ int dz_build(DzProgress *p, int fd, const char *pack_path, const char *index_pat
     atomic_store(&p->is_gray, src->is_gray);
     atomic_store(&p->format, src->format);
     atomic_store(&p->progressive, src->progressive);
+    atomic_store(&p->orientation, src->orientation);
     atomic_store(&p->total_rows, src->height);
 
     // Pyramid geometry.

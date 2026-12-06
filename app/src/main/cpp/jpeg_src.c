@@ -8,6 +8,7 @@
 
 #include "jerror.h"
 #include "jpeglib.h"
+#include "exif.h"
 #include "source.h"
 
 typedef struct {
@@ -174,7 +175,16 @@ RowSource *jpeg_source_open(Reader *r, char *err, size_t errlen) {
     j->src.pub.bytes_in_buffer = 0;
     j->cinfo.src = &j->src.pub;
 
+    // Keep APP1 (EXIF) so the orientation can be read without a second pass over the file.
+    jpeg_save_markers(&j->cinfo, JPEG_APP0 + 1, 0xFFFF);
     jpeg_read_header(&j->cinfo, TRUE);
+    j->base.orientation = 1;
+    for (jpeg_saved_marker_ptr m = j->cinfo.marker_list; m; m = m->next) {
+        if (m->marker == JPEG_APP0 + 1 && m->data_length > 6 && memcmp(m->data, "Exif\0\0", 6) == 0) {
+            j->base.orientation = exif_orientation(m->data, m->data_length);
+            break;
+        }
+    }
     J_COLOR_SPACE cs = j->cinfo.jpeg_color_space;
     if (cs == JCS_CMYK || cs == JCS_YCCK) {
         j->cmyk = 1;

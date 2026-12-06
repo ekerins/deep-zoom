@@ -8,7 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
@@ -47,14 +48,15 @@ fun AppRoot(vm: AppViewModel) {
     Box(Modifier.fillMaxSize()) {
         when (val s = screen) {
             is Screen.LibraryScreen -> LibraryScreen(vm, onOpen = { picker.launch(arrayOf("image/jpeg", "image/png")) })
+            is Screen.Opening -> OpeningScreen(s.name)
             is Screen.Viewer -> ViewerScreen(vm, s.key)
         }
         message?.let { msg ->
             Snackbar(
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeBottom).padding(16.dp),
                 action = { TextButton(onClick = { vm.message.value = null }) { Text("OK") } },
             ) { Text(msg) }
         }
     }
-    BackHandler(enabled = screen is Screen.Viewer) { vm.back() }
+    BackHandler(enabled = screen !is Screen.LibraryScreen) { vm.back() }
 }

@@ -15,6 +15,7 @@ struct RowSource {
     int is_gray;      // every pixel is grey
     int format;       // DZ_FORMAT_*
     int progressive;  // progressive JPEG or interlaced PNG
+    int orientation;  // EXIF orientation 1-8 (1 if none)
     // Decode the next nrows rows as premultiplied RGBA, 8 bits per channel,
     // into dst (stride bytes between rows). Returns nrows, or -1 on error with
     // a message in err.

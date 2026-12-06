@@ -10,8 +10,8 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
 
 ## Using it
 
-- **Open image** picks a JPEG or PNG. You can also send one from a gallery or file manager with **Share** or **Open with → Deep Zoom**.
-- **First open:** tiles are built on the phone, with no PC. If it takes more than a moment, a progress screen shows the percentage, time left, rows read, tiles made and speed. Building carries on if you leave the app: a notification shows progress (with Cancel) and says when the picture is ready. Pictures queue if you open several.
+- **Open image** picks a JPEG or PNG (bottom right on a phone; in the top bar on a tablet, clear of the taskbar). You can also send one from a gallery or file manager with **Share** or **Open with → Deep Zoom**.
+- **First open:** an Opening screen appears the moment you choose a picture. Tiles are then built on the phone, with no PC, and a progress screen shows the percentage, time left, rows read, tiles made and speed. Building carries on if you leave the app: a notification shows progress (with Cancel) and says when the picture is ready. Pictures queue if you open several.
 - **Viewer:**
   - Pinch to zoom; drag and fling to pan; double-tap zooms ×2.5 (double-tap at maximum zoom returns to the whole picture).
   - A single tap hides or shows the controls and the system bars.
@@ -19,7 +19,7 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
   - The bottom-left readout shows the zoom and which pyramid level is on screen.
   - When zoomed in, an overview map (top right) outlines the visible area. Tap or drag on it to move.
   - Coarse tiles fill in first and sharper ones replace them as they load, centre first.
-  - JPEG EXIF orientation is respected.
+  - EXIF orientation is respected (JPEG and PNG), read by the decoder in the same pass as the pixels.
 - **Library:** every picture opened before, with a thumbnail, size and megapixels. Long-press or ⋮ gives **Details** (type, file size, tiles, levels, build time) and **Remove tiles**. ⋮ at the top gives **Delete all tiles**. Your original pictures are never changed. A picture is recognised by its name, size and date, so it opens instantly however you reach it.
 
 ## How it works

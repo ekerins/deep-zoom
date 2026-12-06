@@ -28,7 +28,7 @@ add_dependencies(jpeg_static libjpeg_turbo)
 find_package(ZLIB REQUIRED)
 find_package(Threads REQUIRED)
 
-add_executable(dztest dztest.c ${CPP}/builder.c ${CPP}/reader.c ${CPP}/jpeg_src.c ${CPP}/png_src.c ${CPP}/encode.c)
+add_executable(dztest dztest.c ${CPP}/builder.c ${CPP}/reader.c ${CPP}/jpeg_src.c ${CPP}/png_src.c ${CPP}/encode.c ${CPP}/exif.c)
 add_dependencies(dztest libjpeg_turbo)
 target_include_directories(dztest PRIVATE ${CPP} ${JPEG_PREFIX}/install/include)
 target_compile_options(dztest PRIVATE -O2 -g -Wall -Wextra)

@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -57,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -86,14 +91,30 @@ fun LibraryScreen(vm: AppViewModel, onOpen: () -> Unit) {
     var confirmClear by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<PyramidMeta?>(null) }
     var confirmDelete by remember { mutableStateOf<PyramidMeta?>(null) }
+    // On tablets the Open button goes in the top bar, well clear of the taskbar.
+    val wide = LocalConfiguration.current.screenWidthDp >= 600
 
     Scaffold(
         containerColor = Background,
+        contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.safeBottom),
         topBar = {
             TopAppBar(
                 title = { Text("Deep Zoom", fontWeight = FontWeight.SemiBold) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Background),
                 actions = {
+                    if (wide) {
+                        Button(
+                            onClick = onOpen,
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = Accent, contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            modifier = Modifier.padding(end = 4.dp),
+                        ) {
+                            Icon(Icons.Filled.Add, null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Open image")
+                        }
+                    }
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -109,13 +130,15 @@ fun LibraryScreen(vm: AppViewModel, onOpen: () -> Unit) {
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onOpen,
-                icon = { Icon(Icons.Filled.Add, null) },
-                text = { Text("Open image") },
-                containerColor = Accent,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            )
+            if (!wide) {
+                ExtendedFloatingActionButton(
+                    onClick = onOpen,
+                    icon = { Icon(Icons.Filled.Add, null) },
+                    text = { Text("Open image") },
+                    containerColor = Accent,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                )
+            }
         },
     ) { pad ->
         if (entries.isEmpty() && visibleJobs.isEmpty()) {
@@ -123,7 +146,7 @@ fun LibraryScreen(vm: AppViewModel, onOpen: () -> Unit) {
         } else {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(170.dp),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + 96.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + if (wide) 24.dp else 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize(),
@@ -218,7 +241,7 @@ private fun JobCard(job: JobState, onOpen: () -> Unit, onCancel: () -> Unit, onD
             }
             if (job.status == JobStatus.RUNNING) {
                 Spacer(Modifier.height(10.dp))
-                if (job.totalTiles > 0 && job.tilesDone > 0) {
+                if (job.measurable) {
                     LinearProgressIndicator(progress = { job.fraction }, modifier = Modifier.fillMaxWidth())
                 } else {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())

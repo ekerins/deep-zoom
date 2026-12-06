@@ -9,7 +9,7 @@
 // Index file layout (little-endian):
 //   char[4] "DZIX"; u32 version (1); u32 width; u32 height; u32 tile_size;
 //   u32 levels; u32 flags (1 = has alpha, 2 = grey); u32 format (1 JPEG, 2 PNG);
-//   u32 progressive; u32 reserved;
+//   u32 progressive; u32 orientation (EXIF, 1-8);
 //   then for each level from 0: u32 w; u32 h; u32 tiles_x; u32 tiles_y;
 //   then tiles_x * tiles_y entries, row by row: u64 offset; u32 length.
 // Pack file: char[4] "DZPK"; u32 version (1); u64 reserved; then tile data.
@@ -30,7 +30,7 @@ enum {
 typedef struct {
     atomic_llong rows_done, total_rows, tiles_done, total_tiles;
     atomic_int phase, cancel;
-    atomic_int width, height, has_alpha, is_gray, format, progressive, levels;
+    atomic_int width, height, has_alpha, is_gray, format, progressive, levels, orientation;
     char error[512];
 } DzProgress;
 

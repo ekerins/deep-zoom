@@ -26,19 +26,20 @@ JNIEXPORT void JNICALL FN(cancel)(JNIEnv *env, jclass cls, jlong h) {
 }
 
 // out: phase, rowsDone, totalRows, tilesDone, totalTiles, width, height,
-//      hasAlpha, isGray, format, progressive, levels
+//      hasAlpha, isGray, format, progressive, levels, orientation
 JNIEXPORT void JNICALL FN(progress)(JNIEnv *env, jclass cls, jlong h, jlongArray out) {
     (void)cls;
     DzProgress *p = (DzProgress *)(intptr_t)h;
     if (!p) return;
-    jlong v[12] = {
+    jlong v[13] = {
         atomic_load(&p->phase),     atomic_load(&p->rows_done),   atomic_load(&p->total_rows),
         atomic_load(&p->tiles_done), atomic_load(&p->total_tiles), atomic_load(&p->width),
         atomic_load(&p->height),     atomic_load(&p->has_alpha),   atomic_load(&p->is_gray),
         atomic_load(&p->format),     atomic_load(&p->progressive), atomic_load(&p->levels),
+        atomic_load(&p->orientation),
     };
     jsize n = (*env)->GetArrayLength(env, out);
-    (*env)->SetLongArrayRegion(env, out, 0, n < 12 ? n : 12, v);
+    (*env)->SetLongArrayRegion(env, out, 0, n < 13 ? n : 13, v);
 }
 
 JNIEXPORT jstring JNICALL FN(error)(JNIEnv *env, jclass cls, jlong h) {

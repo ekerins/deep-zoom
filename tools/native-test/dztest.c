@@ -54,8 +54,8 @@ int main(int argc, char **argv) {
             y += n;
         }
         fclose(out);
-        printf("OK %d %d alpha=%d gray=%d progressive=%d\n", s->width, s->height, s->has_alpha, s->is_gray,
-               s->progressive);
+        printf("OK %d %d alpha=%d gray=%d progressive=%d orientation=%d\n", s->width, s->height, s->has_alpha,
+               s->is_gray, s->progressive, s->orientation);
         s->destroy(s);
         reader_free(&r);
         free(row);

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <zlib.h>
 
+#include "exif.h"
 #include "source.h"
 
 #define PNG_MAX_DIM 1000000u
@@ -299,6 +300,7 @@ RowSource *png_source_open(Reader *r, size_t max_interlaced_bytes, char *err, si
     }
     p->r = r;
     p->max_full = max_interlaced_bytes;
+    p->base.orientation = 1;
     uint8_t sig[8];
     static const uint8_t png_sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     if (read_exact(p, sig, 8) || memcmp(sig, png_sig, 8) != 0) {
@@ -374,6 +376,15 @@ RowSource *png_source_open(Reader *r, size_t max_interlaced_bytes, char *err, si
                 p->has_key = 1;
                 p->base.has_alpha = 1;
             }
+        } else if (memcmp(type, "eXIf", 4) == 0 && len <= (1u << 20)) {
+            uint8_t *d = (uint8_t *)malloc(len ? len : 1);
+            if (!d || read_exact(p, d, len) || reader_skip(r, 4)) {
+                free(d);
+                snprintf(err, errlen, "PNG error: bad eXIf chunk");
+                goto fail;
+            }
+            p->base.orientation = exif_orientation(d, len);
+            free(d);
         } else if (memcmp(type, "IDAT", 4) == 0) {
             p->idat_left = len;
             break;

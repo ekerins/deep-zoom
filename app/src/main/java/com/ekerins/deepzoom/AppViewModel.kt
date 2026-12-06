@@ -2,14 +2,12 @@ package com.ekerins.deepzoom
 
 import android.app.Application
 import android.net.Uri
-import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ekerins.deepzoom.build.BuildManager
 import com.ekerins.deepzoom.build.JobStatus
 import com.ekerins.deepzoom.library.Library
 import com.ekerins.deepzoom.library.PyramidMeta
-import com.ekerins.deepzoom.library.SourceInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -19,6 +17,8 @@ import kotlinx.coroutines.withContext
 
 sealed interface Screen {
     data object LibraryScreen : Screen
+    /** Shown the moment a picture is chosen, while the file is being looked at. */
+    class Opening(val name: String?) : Screen
     data class Viewer(val key: String) : Screen
 }
 
@@ -54,44 +54,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { library.touch(key) }
     }
 
-    /** Open a picture: straight to the viewer if its tiles exist, otherwise start building them. */
+    // Identifies the latest openUri call, so an older one finishing late doesn't change the screen.
+    private var openToken = 0
+
+    /**
+     * Open a picture: straight to the viewer if its tiles exist, otherwise start building them.
+     * The Opening screen appears at once; everything that touches the file happens in the background.
+     */
     fun openUri(uri: Uri) {
+        val token = ++openToken
+        screen.value = Screen.Opening(null)
+        // False once the person has gone back, or picked another picture.
+        fun stillOpening() = token == openToken && screen.value is Screen.Opening
         viewModelScope.launch {
             try {
                 val cr = getApplication<Application>().contentResolver
-                val (info, key) = withContext(Dispatchers.IO) {
-                    val info = Library.query(cr, uri)
-                    info to Library.keyFor(info)
-                }
+                val info = withContext(Dispatchers.IO) { Library.query(cr, uri) }
+                if (stillOpening()) screen.value = Screen.Opening(info.name)
+                val key = Library.keyFor(info)
                 if (withContext(Dispatchers.IO) { library.meta(key) } != null) {
-                    openKey(key)
+                    if (stillOpening()) openKey(key)
                     return@launch
                 }
                 if (!BuildManager.isActive(key)) {
                     val pfd = withContext(Dispatchers.IO) { cr.openFileDescriptor(uri, "r") }
                         ?: throw IllegalStateException("Couldn't open the file")
-                    val orientation = withContext(Dispatchers.IO) { readOrientation(uri, info) }
-                    BuildManager.enqueue(key, uri, info, pfd, orientation)
+                    BuildManager.enqueue(key, uri, info, pfd)
                 }
-                screen.value = Screen.Viewer(key)
+                // If they've gone back to the library meanwhile, the build carries on and shows there.
+                if (stillOpening()) screen.value = Screen.Viewer(key)
             } catch (e: SecurityException) {
-                message.value = "Deep Zoom isn't allowed to read that file. Try opening it from the Open button."
+                if (stillOpening()) screen.value = Screen.LibraryScreen
+                message.value = "Deep Zoom isn't allowed to read that file. Try opening it from the Open image button."
             } catch (e: Exception) {
+                if (stillOpening()) screen.value = Screen.LibraryScreen
                 message.value = "Couldn't open the file: ${e.message ?: e.javaClass.simpleName}"
             }
         }
-    }
-
-    private fun readOrientation(uri: Uri, info: SourceInfo): Int {
-        val isJpeg = info.mime == "image/jpeg" || info.name.lowercase().let { it.endsWith(".jpg") || it.endsWith(".jpeg") }
-        if (!isJpeg) return 1
-        return try {
-            getApplication<Application>().contentResolver.openInputStream(uri)?.use {
-                ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-            } ?: 1
-        } catch (_: Exception) {
-            1
-        }.coerceIn(1, 8)
     }
 
     fun back() {

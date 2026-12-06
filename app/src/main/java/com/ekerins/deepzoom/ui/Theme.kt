@@ -1,6 +1,13 @@
 package com.ekerins.deepzoom.ui
 
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.mandatorySystemGestures
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.union
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
@@ -42,3 +49,14 @@ fun DeepZoomTheme(content: @Composable () -> Unit) {
         }
     }
 }
+
+/**
+ * The bottom of the screen that buttons must stay clear of: the navigation bar,
+ * a tablet's taskbar, or the gesture area, whichever is tallest. Some tablets
+ * report their taskbar only as a tappable element or gesture area.
+ */
+val WindowInsets.Companion.safeBottom: WindowInsets
+    @Composable get() = WindowInsets.navigationBars
+        .union(WindowInsets.tappableElement)
+        .union(WindowInsets.mandatorySystemGestures)
+        .only(WindowInsetsSides.Bottom)
