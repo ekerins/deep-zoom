@@ -134,4 +134,13 @@ class ViewMathTest {
         assertEquals(216L, idx.levels[0].offset(0, 1)); assertEquals(55, idx.levels[1].length(0, 0))
         assertEquals(5L, idx.tileCount)
     }
+
+    @Test
+    fun zoomLabels() {
+        assertEquals("100%", ViewMath.zoomLabel(0.99999f))
+        assertEquals("250%", ViewMath.zoomLabel(2.5f))
+        assertEquals("36%", ViewMath.zoomLabel(0.36f))
+        assertEquals("9.0%", ViewMath.zoomLabel(0.09f))
+        assertEquals("0.25%", ViewMath.zoomLabel(0.0025f))
+    }
 }

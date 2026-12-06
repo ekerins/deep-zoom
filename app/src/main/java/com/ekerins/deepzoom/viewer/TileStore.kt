@@ -111,7 +111,8 @@ class TileStore(packFile: File, val index: PyramidIndex, cacheBytes: Int, privat
         }
         val opts = BitmapFactory.Options().apply {
             // Hardware bitmaps live in GPU memory and draw without re-uploading.
-            inPreferredConfig = Bitmap.Config.HARDWARE
+            // (Debug builds use ordinary bitmaps so emulator tests can draw screenshots in software.)
+            inPreferredConfig = if (com.ekerins.deepzoom.BuildConfig.DEBUG) Bitmap.Config.ARGB_8888 else Bitmap.Config.HARDWARE
         }
         return BitmapFactory.decodeByteArray(bytes, 0, len, opts)
     }

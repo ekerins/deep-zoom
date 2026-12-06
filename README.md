@@ -75,6 +75,8 @@ python3 tools/native-test/run_tests.py build-host/dztest
 
 The tests check the decoders against independently computed pixels (every PNG colour type, bit depth, filter and interlacing, plus baseline, progressive, greyscale and CMYK JPEGs). They also check every pyramid level, reassembled from its tiles, against a reference pyramid, and they cover corrupt and truncated files and cancelling. They pass cleanly under AddressSanitizer and UBSan.
 
+Emulator testing: debug builds include a small harness (`app/src/debug`) that takes in-app screenshots and replays taps, drags and pinches through broadcasts (see `DebugHarness.kt`). Build with `./gradlew assembleDebug -PextraAbi=x86_64` for an x86_64 emulator. Release builds don't contain it.
+
 **Keep this repo private:** anyone with the signing key could sign a fake update.
 
 ## Credits

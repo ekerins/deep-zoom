@@ -5,6 +5,7 @@ import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** u = a*x + b*y + c, v = d*x + e*y + f */
 data class Affine(val a: Float, val b: Float, val c: Float, val d: Float, val e: Float, val f: Float) {
@@ -137,9 +138,8 @@ object ViewMath {
     fun zoomLabel(scale: Float): String {
         val pct = scale * 100f
         return when {
-            pct >= 100f -> "${pct.toInt()}%"
-            pct >= 10f -> "${pct.toInt()}%"
-            pct >= 1f -> "%.1f%%".format(pct)
+            pct >= 9.95f -> "${pct.roundToInt()}%"
+            pct >= 0.995f -> "%.1f%%".format(pct)
             else -> "%.2f%%".format(pct)
         }
     }

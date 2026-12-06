@@ -100,12 +100,13 @@ class ViewerState(val imgW: Int, val imgH: Int, val orientation: Int, private va
         animJob?.cancel()
         val s0 = t.scale
         val s1 = target.coerceIn(ViewMath.minScale(dispW, dispH, viewW, viewH), maxScale)
+        val ux = t.toDisplayX(fx)
+        val uy = t.toDisplayY(fy)
         animJob = scope.launch {
-            var current = s0
             AnimationState(0f).animateTo(1f, tween(280, easing = FastOutSlowInEasing)) {
-                val s = exp(ln(s0) + (ln(s1) - ln(s0)) * value)
-                zoomBy(fx, fy, s / current)
-                current = t.scale
+                // Set the scale directly each frame (not by ratios), so it lands exactly on target.
+                val s = if (value >= 1f) s1 else exp(ln(s0) + (ln(s1) - ln(s0)) * value)
+                t = ViewMath.clamp(ViewTransform(s, fx - ux * s, fy - uy * s), dispW, dispH, viewW, viewH)
             }
         }
     }
