@@ -1,0 +1,32 @@
+{
+  "buildFiles": [
+    "/home/claude/deep-zoom/app/src/main/cpp/CMakeLists.txt"
+  ],
+  "cleanCommandsComponents": [
+    [
+      "/home/claude/sdk/android/cmake/3.22.1/bin/ninja",
+      "-C",
+      "/home/claude/deep-zoom/app/.cxx/RelWithDebInfo/6f6m6214/arm64-v8a",
+      "clean"
+    ]
+  ],
+  "buildTargetsCommandComponents": [
+    "/home/claude/sdk/android/cmake/3.22.1/bin/ninja",
+    "-C",
+    "/home/claude/deep-zoom/app/.cxx/RelWithDebInfo/6f6m6214/arm64-v8a",
+    "{LIST_OF_TARGETS_TO_BUILD}"
+  ],
+  "libraries": {
+    "deepzoom::@6890427a1f51a3e7e1df": {
+      "artifactName": "deepzoom",
+      "abi": "arm64-v8a",
+      "output": "/home/claude/deep-zoom/app/build/intermediates/cxx/RelWithDebInfo/6f6m6214/obj/arm64-v8a/libdeepzoom.so",
+      "runtimeFiles": []
+    },
+    "libjpeg_turbo::@6890427a1f51a3e7e1df": {
+      "artifactName": "libjpeg_turbo",
+      "abi": "arm64-v8a",
+      "runtimeFiles": []
+    }
+  }
+}

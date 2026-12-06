@@ -1,0 +1,55 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test the native tile builder on Linux
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build nasm zlib1g-dev
+          pip install -q numpy pillow
+          cmake -S tools/native-test -B build-host -G Ninja
+          cmake --build build-host
+          python3 tools/native-test/run_tests.py build-host/dztest --quick
+
+      - name: Unit tests and the signed release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease \
+            -PversionCode=${{ github.run_number }} \
+            -PversionName=1.0.${{ github.run_number }}
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/release/app-release.apk DeepZoom.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Deep Zoom v1.0.${{ github.run_number }}
+          files: DeepZoom.apk
+          generate_release_notes: true
+          make_latest: true

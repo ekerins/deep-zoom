@@ -1,0 +1,69 @@
+{
+	"configurations" : 
+	[
+		{
+			"directories" : 
+			[
+				{
+					"build" : ".",
+					"jsonFile" : "directory-.-RelWithDebInfo-f5ebdc15457944623624.json",
+					"minimumCMakeVersion" : 
+					{
+						"string" : "3.6.0"
+					},
+					"projectIndex" : 0,
+					"source" : ".",
+					"targetIndexes" : 
+					[
+						0,
+						1
+					]
+				}
+			],
+			"name" : "RelWithDebInfo",
+			"projects" : 
+			[
+				{
+					"directoryIndexes" : 
+					[
+						0
+					],
+					"name" : "deepzoom",
+					"targetIndexes" : 
+					[
+						0,
+						1
+					]
+				}
+			],
+			"targets" : 
+			[
+				{
+					"directoryIndex" : 0,
+					"id" : "deepzoom::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-deepzoom-RelWithDebInfo-9e558a933d34e795bce8.json",
+					"name" : "deepzoom",
+					"projectIndex" : 0
+				},
+				{
+					"directoryIndex" : 0,
+					"id" : "libjpeg_turbo::@6890427a1f51a3e7e1df",
+					"jsonFile" : "target-libjpeg_turbo-RelWithDebInfo-fe81d1d665768af1cda4.json",
+					"name" : "libjpeg_turbo",
+					"projectIndex" : 0
+				}
+			]
+		}
+	],
+	"kind" : "codemodel",
+	"paths" : 
+	{
+		"build" : "/home/claude/deep-zoom/app/.cxx/RelWithDebInfo/6f6m6214/arm64-v8a",
+		"source" : "/home/claude/deep-zoom/app/src/main/cpp"
+	},
+	"version" : 
+	{
+		"major" : 2,
+		"minor" : 3
+	}
+}
