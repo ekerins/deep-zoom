@@ -64,6 +64,8 @@ GitHub Actions does everything on each push to `main`:
 - runs the Kotlin unit tests;
 - builds the signed release APK and publishes it as release `v1.0.<run>`.
 
+Release builds are shrunk with R8, which removes unused library code: the APK is about 2.5 MB rather than 19.6 MB, and installs several times faster. (On a test emulator, compiling at install time took 4–5 s instead of 21 s.)
+
 To build locally, clone with `--recursive` (libjpeg-turbo is a submodule), then run `./gradlew assembleRelease` with the Android SDK, NDK 27.2 and CMake 3.22.1 installed.
 
 Native tests on a Linux PC:
