@@ -1,1 +1,0 @@
-/home/claude/deep-zoom/app/src/main/cpp/CMakeLists.txt

@@ -1,4 +1,0 @@
-/home/claude/deep-zoom/app/.cxx/RelWithDebInfo/6f6m6214/arm64-v8a/CMakeFiles/libjpeg_turbo.dir
-/home/claude/deep-zoom/app/.cxx/RelWithDebInfo/6f6m6214/arm64-v8a/CMakeFiles/deepzoom.dir
-/home/claude/deep-zoom/app/.cxx/RelWithDebInfo/6f6m6214/arm64-v8a/CMakeFiles/edit_cache.dir
-/home/claude/deep-zoom/app/.cxx/RelWithDebInfo/6f6m6214/arm64-v8a/CMakeFiles/rebuild_cache.dir
