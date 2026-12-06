@@ -20,6 +20,7 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
   - When zoomed in, an overview map (top right) outlines the visible area. Tap or drag on it to move.
   - Coarse tiles fill in first and sharper ones replace them as they load, centre first.
   - EXIF orientation is respected (JPEG and PNG), read by the decoder in the same pass as the pixels.
+  - **Adjust** (bottom bar) opens a panel of chips: **Brightness, Contrast, Gamma, Black point, White point**. Tap a chip to show its slider; the whole picture (and the overview map) changes live as you drag. Black and white points show a histogram of the picture with the current levels marked. Changed controls are marked in amber; **Reset** resets one, **Reset all** resets everything. Settings are remembered per picture. Back closes the panel.
 - **Library:** every picture opened before, with a thumbnail, size and megapixels. Long-press or ⋮ gives **Details** (type, file size, tiles, levels, build time) and **Remove tiles**. ⋮ at the top gives **Delete all tiles**. Your original pictures are never changed. A picture is recognised by its name, size and date, so it opens instantly however you reach it.
 
 ## How it works
@@ -33,7 +34,8 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
   - Progressive JPEGs have to be decoded completely before tiling starts, which takes longer and needs more memory.
   - Interlaced PNGs are decoded whole first (up to a memory limit).
   - Very wide images (more than about 100,000 pixels across) may be refused for lack of memory.
-- **Viewer** (Kotlin/Compose): picks the coarsest level whose pixels are still at least as fine as the screen's. It loads tiles on 3 background threads into GPU (hardware) bitmaps, with an LRU cache of up to 320 MB. The coarsest levels stay in memory so there are never blank areas.
+- **Viewer** (Kotlin/Compose over OpenGL ES 2): picks the coarsest level whose pixels are still at least as fine as the screen's. Tiles are decoded on 3 background threads and uploaded as GPU textures (a few per frame, LRU texture budget); the coarsest levels stay resident so there are never blank areas.
+- **Adjustments** run in a fragment shader on every pixel: black/white point → gamma (out = in^(1/γ)) → contrast about mid-grey → brightness, clamped, on un-premultiplied colour. A shader was used because Android's ColorMatrix can't do gamma, and AGSL needs Android 13 (the Tab S6 runs 12).
 
 ## Testing checklist (on the device)
 
@@ -55,6 +57,7 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
 9. Rotate the phone in the viewer: the same spot should stay centred.
 10. On the Tab S6 in landscape, check that the library grid shows more columns and the viewer fills the screen.
 11. **Remove tiles** and **Delete all tiles** should free space (shown at the bottom of the library).
+12. **Adjust:** tap each chip, drag its slider and check the picture changes live while zoomed in and while panning. Black/white point show a histogram. Reset and Reset all work. Leave and reopen the picture: settings are kept.
 
 ## Building
 

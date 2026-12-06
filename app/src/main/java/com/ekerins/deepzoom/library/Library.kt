@@ -7,6 +7,7 @@ import android.os.StatFs
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import com.ekerins.deepzoom.viewer.Adjustments
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -69,6 +70,21 @@ class Library(context: Context) {
         val tmp = File(dir(meta.key), "meta.json.tmp")
         tmp.writeText(json.encodeToString(PyramidMeta.serializer(), meta))
         tmp.renameTo(metaFile(meta.key))
+    }
+
+    /** Display adjustments last used for this picture (Adjust panel). */
+    fun adjustments(key: String): Adjustments = try {
+        val f = File(dir(key), "view.json")
+        if (f.exists()) json.decodeFromString<Adjustments>(f.readText()) else Adjustments()
+    } catch (_: Exception) {
+        Adjustments()
+    }
+
+    fun saveAdjustments(key: String, a: Adjustments) {
+        if (!dir(key).isDirectory) return
+        val tmp = File(dir(key), "view.json.tmp")
+        tmp.writeText(json.encodeToString(Adjustments.serializer(), a))
+        tmp.renameTo(File(dir(key), "view.json"))
     }
 
     fun touch(key: String) {

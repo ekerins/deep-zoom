@@ -18,6 +18,13 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.PixelCopy
+import android.opengl.EGL14
+import android.opengl.EGLConfig
+import com.ekerins.deepzoom.viewer.Adjustments
+import com.ekerins.deepzoom.viewer.DebugHooks
+import com.ekerins.deepzoom.viewer.FrameParams
+import com.ekerins.deepzoom.viewer.TileRenderer
+import com.ekerins.deepzoom.viewer.TileStore
 import java.io.File
 
 /**
@@ -52,6 +59,17 @@ class DebugHarness : ContentProvider() {
                 val y = i.getFloatExtra("y", 1000f)
                 when (i.getStringExtra("cmd")) {
                     "snap" -> snap(a, i.getStringExtra("name") ?: "snap")
+                    "glsnap" -> glSnap(a, i.getStringExtra("name") ?: "glsnap", i.getBooleanExtra("async", false))
+                    "glstats" -> DebugHooks.viewer?.renderer?.let {
+                        Log.i("DZHarness", "on-screen renderer: frames=${it.framesDrawn} textures=${it.textureCount} pending=${it.pendingCount}")
+                    }
+                    "adjust" -> DebugHooks.viewer?.setAdjustments?.invoke(
+                        Adjustments(
+                            brightness = i.getFloatExtra("b", 0f), contrast = i.getFloatExtra("c", 1f),
+                            gamma = i.getFloatExtra("g", 1f), black = i.getFloatExtra("k", 0f),
+                            white = i.getFloatExtra("w", 1f),
+                        ),
+                    )
                     "doubletap" -> { tap(a, x, y, 0); tap(a, x, y, 120) }
                     "tap" -> tap(a, x, y, 0)
                     "drag" -> drag(a, x, y, i.getFloatExtra("dx", 0f), i.getFloatExtra("dy", 0f))
@@ -82,6 +100,99 @@ class DebugHarness : ContentProvider() {
             f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
             Log.i("DZHarness", "saved $f")
         }, main)
+    }
+
+    /**
+     * The viewer draws with OpenGL, which the test emulator never puts on screen, so render the
+     * current view off-screen with the same renderer (all tiles loaded), save it as <name>_gl.png,
+     * and save <name>.png with the app's other views drawn on top.
+     */
+    private fun glSnap(a: Activity, name: String, async: Boolean = false) {
+        val v = DebugHooks.viewer ?: run { Log.i("DZHarness", "no viewer"); return }
+        val p = v.params() ?: return
+        val w = p.viewW.toInt()
+        val h = p.viewH.toInt()
+        Thread {
+            val gl = renderOffscreen(v.store, p, w, h, async) { early ->
+                File(a.getExternalFilesDir(null), "${name}_early_gl.png").outputStream().use { early.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
+            if (gl == null) { Log.i("DZHarness", "offscreen render failed"); return@Thread }
+            File(a.getExternalFilesDir(null), "${name}_gl.png").outputStream().use { gl.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            main.post {
+                val dv = a.window.decorView
+                val ui = Bitmap.createBitmap(dv.width, dv.height, Bitmap.Config.ARGB_8888)
+                ui.eraseColor(android.graphics.Color.BLACK)
+                dv.draw(android.graphics.Canvas(ui))
+                // Where the window shows plain black (the GL view's area), show the GL picture.
+                val loc = IntArray(2)
+                val n = dv.width * dv.height
+                val up = IntArray(n)
+                ui.getPixels(up, 0, dv.width, 0, 0, dv.width, dv.height)
+                val gp = IntArray(gl.width * gl.height)
+                gl.getPixels(gp, 0, gl.width, 0, 0, gl.width, gl.height)
+                for (y in 0 until minOf(dv.height, gl.height)) for (x in 0 until minOf(dv.width, gl.width)) {
+                    val i = y * dv.width + x
+                    if (up[i] == -0x1000000 || (up[i] ushr 24) == 0) up[i] = gp[y * gl.width + x]
+                }
+                ui.setPixels(up, 0, dv.width, 0, 0, dv.width, dv.height)
+                File(a.getExternalFilesDir(null), "$name.png").outputStream().use { ui.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                Log.i("DZHarness", "saved $name.png and ${name}_gl.png ${loc.size}")
+            }
+        }.start()
+    }
+
+    /**
+     * async = false: every tile is decoded during the frame. async = true: tiles arrive from the
+     * loader threads as on the device (the first frame goes to [early]), and frames are drawn until
+     * nothing is left to load.
+     */
+    private fun renderOffscreen(store: TileStore, p: FrameParams, w: Int, h: Int, async: Boolean, early: (Bitmap) -> Unit): Bitmap? {
+        val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        val ver = IntArray(2)
+        if (!EGL14.eglInitialize(dpy, ver, 0, ver, 1)) return null
+        val attribs = intArrayOf(
+            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
+            EGL14.EGL_NONE,
+        )
+        val cfgs = arrayOfNulls<EGLConfig>(1)
+        val num = IntArray(1)
+        if (!EGL14.eglChooseConfig(dpy, attribs, 0, cfgs, 0, 1, num, 0) || num[0] == 0) return null
+        val ctx = EGL14.eglCreateContext(dpy, cfgs[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
+        val surf = EGL14.eglCreatePbufferSurface(dpy, cfgs[0], intArrayOf(EGL14.EGL_WIDTH, w, EGL14.EGL_HEIGHT, h, EGL14.EGL_NONE), 0)
+        if (!EGL14.eglMakeCurrent(dpy, surf, surf, ctx)) return null
+        var out: Bitmap? = null
+        try {
+            val r = TileRenderer(store, 512L shl 20, blockingLoads = !async)
+            val oldListener = store.listener
+            if (async) store.listener = r::onTileLoaded
+            r.update(p)
+            r.onSurfaceCreated(null, null)
+            r.onSurfaceChanged(null, w, h)
+            if (async) {
+                r.capture(early)
+                r.onDrawFrame(null)
+                val t0 = System.currentTimeMillis()
+                var frames = 1
+                while (System.currentTimeMillis() - t0 < 15000) {
+                    Thread.sleep(40)
+                    r.onDrawFrame(null)
+                    frames++
+                    if (frames > 4 && r.pendingCount == 0 && store.isIdle()) break
+                }
+                Log.i("DZHarness", "async render: $frames frames, ${r.textureCount} textures, ${System.currentTimeMillis() - t0} ms")
+            }
+            r.capture { out = it }
+            r.onDrawFrame(null)
+            if (async) store.listener = oldListener
+        } catch (e: Exception) {
+            Log.e("DZHarness", "render failed", e)
+        } finally {
+            EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            EGL14.eglDestroySurface(dpy, surf)
+            EGL14.eglDestroyContext(dpy, ctx)
+        }
+        return out
     }
 
     private fun send(a: Activity, action: Int, t0: Long, t: Long, pts: List<Pair<Float, Float>>) {

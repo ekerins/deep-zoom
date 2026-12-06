@@ -2,7 +2,6 @@ package com.ekerins.deepzoom.viewer
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,24 +14,21 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 
-private fun tileKey(level: Int, tx: Int, ty: Int): Long =
-    (level.toLong() shl 48) or (ty.toLong() shl 24) or tx.toLong()
-
 /**
- * Reads and decodes tiles from a pyramid's pack file, keeps recently used
- * tiles in memory, and loads requested tiles on background threads.
+ * Reads and decodes tiles from a pyramid's pack file on background threads and
+ * hands them to a [listener] (the OpenGL renderer, which keeps them as textures).
+ * The coarsest levels are decoded up front and kept, for the overview map and so
+ * there is always something to draw.
  */
-class TileStore(packFile: File, val index: PyramidIndex, cacheBytes: Int, private val onLoaded: () -> Unit) {
+class TileStore(packFile: File, val index: PyramidIndex) {
     private val raf = RandomAccessFile(packFile, "r")
     private val channel: FileChannel = raf.channel
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val cache = object : LruCache<Long, Bitmap>(cacheBytes) {
-        override fun sizeOf(key: Long, value: Bitmap) = value.allocationByteCount
-    }
-
-    /** The coarsest levels are kept permanently, so there is always something to draw. */
     private val pinned = HashMap<Long, Bitmap>()
+
+    /** Called on a background thread with each loaded tile; the receiver owns the bitmap. */
+    @Volatile var listener: ((Long, Bitmap) -> Unit)? = null
 
     private val lock = Any()
     private val wanted = ArrayDeque<Long>()
@@ -44,33 +40,43 @@ class TileStore(packFile: File, val index: PyramidIndex, cacheBytes: Int, privat
         repeat(WORKERS) { scope.launch { work() } }
     }
 
-    /** Decode the top levels synchronously (they are small). */
+    /** Decode the top levels synchronously (they are small). Call before use. */
     fun pinCoarseLevels(maxTiles: Int = 16) {
         for (level in index.levels.indices.reversed()) {
             val lv = index.levels[level]
             if (pinned.size + lv.tilesX * lv.tilesY > maxTiles && pinned.isNotEmpty()) break
             for (ty in 0 until lv.tilesY) for (tx in 0 until lv.tilesX) {
-                decode(level, tx, ty)?.let { pinned[tileKey(level, tx, ty)] = it }
+                decode(level, tx, ty)?.let { pinned[key(level, tx, ty)] = it }
             }
         }
     }
 
-    fun get(level: Int, tx: Int, ty: Int): Bitmap? {
-        val k = tileKey(level, tx, ty)
-        return pinned[k] ?: cache.get(k)
-    }
+    /** The always-kept coarse tiles (not to be recycled by the caller). */
+    val pinnedTiles: Map<Long, Bitmap> get() = pinned
 
-    /** Replace the queue of tiles to load (first = most wanted). */
-    fun request(tiles: List<TileRef>) {
+    fun get(level: Int, tx: Int, ty: Int): Bitmap? = pinned[key(level, tx, ty)]
+
+    /** Replace the queue of tiles to load (first = most wanted), skipping those the caller already has. */
+    fun request(tiles: List<TileRef>, has: (Long) -> Boolean) {
+        var any = false
         synchronized(lock) {
             wanted.clear()
             for (t in tiles) {
-                val k = tileKey(t.level, t.tx, t.ty)
-                if (!pinned.containsKey(k) && cache.get(k) == null && k !in inFlight) wanted.addLast(k)
+                val k = key(t.level, t.tx, t.ty)
+                if (!pinned.containsKey(k) && k !in inFlight && !has(k)) {
+                    wanted.addLast(k)
+                    any = true
+                }
             }
         }
-        if (tiles.isNotEmpty()) wake.trySend(Unit)
+        if (any) wake.trySend(Unit)
     }
+
+    /** Nothing queued or loading (for tests). */
+    fun isIdle(): Boolean = synchronized(lock) { wanted.isEmpty() && inFlight.isEmpty() }
+
+    /** Decode a tile on the calling thread (used for off-screen rendering in tests). */
+    fun decodeNow(k: Long): Bitmap? = pinned[k] ?: try { decode(levelOf(k), txOf(k), tyOf(k)) } catch (_: Exception) { null }
 
     private suspend fun work() {
         while (scope.isActive && !closed) {
@@ -84,15 +90,12 @@ class TileStore(packFile: File, val index: PyramidIndex, cacheBytes: Int, privat
                 continue
             }
             if (synchronized(lock) { wanted.isNotEmpty() }) wake.trySend(Unit)  // let another worker help
-            val level = (k ushr 48).toInt()
-            val ty = ((k ushr 24) and 0xFFFFFF).toInt()
-            val tx = (k and 0xFFFFFF).toInt()
-            val bmp = try { decode(level, tx, ty) } catch (_: Exception) { null }
-            synchronized(lock) { inFlight.remove(k) }
-            if (bmp != null && !closed) {
-                cache.put(k, bmp)
-                onLoaded()
+            val bmp = try { decode(levelOf(k), txOf(k), tyOf(k)) } catch (_: Exception) { null }
+            val l = listener
+            if (bmp != null) {
+                if (l != null && !closed) l(k, bmp) else bmp.recycle()
             }
+            synchronized(lock) { inFlight.remove(k) }
         }
     }
 
@@ -109,23 +112,24 @@ class TileStore(packFile: File, val index: PyramidIndex, cacheBytes: Int, privat
             if (n < 0) return null
             pos += n
         }
-        val opts = BitmapFactory.Options().apply {
-            // Hardware bitmaps live in GPU memory and draw without re-uploading.
-            // (Debug builds use ordinary bitmaps so emulator tests can draw screenshots in software.)
-            inPreferredConfig = if (com.ekerins.deepzoom.BuildConfig.DEBUG) Bitmap.Config.ARGB_8888 else Bitmap.Config.HARDWARE
-        }
+        // Ordinary (CPU) bitmaps: the renderer uploads them as OpenGL textures and frees them.
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
         return BitmapFactory.decodeByteArray(bytes, 0, len, opts)
     }
 
     fun close() {
         closed = true
+        listener = null
         scope.cancel()
         try { raf.close() } catch (_: Exception) {}
-        cache.evictAll()
-        pinned.clear()
     }
 
     companion object {
         const val WORKERS = 3
+
+        fun key(level: Int, tx: Int, ty: Int): Long = (level.toLong() shl 48) or (ty.toLong() shl 24) or tx.toLong()
+        fun levelOf(k: Long) = (k ushr 48).toInt()
+        fun tyOf(k: Long) = ((k ushr 24) and 0xFFFFFF).toInt()
+        fun txOf(k: Long) = (k and 0xFFFFFF).toInt()
     }
 }

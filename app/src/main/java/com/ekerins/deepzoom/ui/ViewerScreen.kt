@@ -5,7 +5,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -21,7 +20,30 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.activity.compose.BackHandler
+import android.opengl.GLSurfaceView
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ekerins.deepzoom.viewer.AdjustControl
+import com.ekerins.deepzoom.viewer.Adjustments
+import com.ekerins.deepzoom.viewer.DebugHooks
+import com.ekerins.deepzoom.viewer.FrameParams
+import com.ekerins.deepzoom.viewer.TileRenderer
+import kotlinx.coroutines.delay
+import kotlin.math.ln
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -55,7 +77,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,7 +114,6 @@ import com.ekerins.deepzoom.build.NativeBuilder
 import com.ekerins.deepzoom.library.Library
 import com.ekerins.deepzoom.library.PyramidMeta
 import com.ekerins.deepzoom.viewer.PyramidIndex
-import com.ekerins.deepzoom.viewer.TileRef
 import com.ekerins.deepzoom.viewer.TileStore
 import com.ekerins.deepzoom.viewer.ViewMath
 import com.ekerins.deepzoom.viewer.ViewerState
@@ -254,15 +274,38 @@ private fun Detail(label: String, value: String) {
 
 // ------------------------------------------------------------------ tiled viewer
 
-private fun tileCacheBytes(context: Context): Int {
+/** Memory allowed for tile textures. */
+private fun textureBudget(context: Context): Long {
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     val mi = ActivityManager.MemoryInfo()
     am.getMemoryInfo(mi)
-    return (mi.totalMem / 24).coerceIn(128L shl 20, 320L shl 20).toInt()
+    return (mi.totalMem / 24).coerceIn(128L shl 20, 320L shl 20)
 }
 
 private class StoreHolder {
     var store: TileStore? = null
+}
+
+private class GlHolder {
+    var view: GLSurfaceView? = null
+}
+
+/** Counts of channel values (R, G and B together) in the coarsest level, for the levels histogram. */
+private fun histogramOf(store: TileStore): IntArray {
+    val h = IntArray(256)
+    val top = store.index.levels.size - 1
+    for ((k, b) in store.pinnedTiles) {
+        if (TileStore.levelOf(k) != top) continue
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        for (c in px) {
+            if ((c ushr 24) == 0) continue
+            h[(c shr 16) and 255]++
+            h[(c shr 8) and 255]++
+            h[c and 255]++
+        }
+    }
+    return h
 }
 
 @Composable
@@ -273,24 +316,36 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
     val holder = remember(meta.key) { StoreHolder() }
     var store by remember(meta.key) { mutableStateOf<TileStore?>(null) }
     var error by remember(meta.key) { mutableStateOf<String?>(null) }
-    var tick by remember(meta.key) { mutableIntStateOf(0) }
     var overlays by remember { mutableStateOf(true) }
     var showInfo by remember { mutableStateOf(false) }
+    var adj by remember(meta.key) { mutableStateOf(Adjustments()) }
+    var adjustOpen by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<AdjustControl?>(null) }
+    var histogram by remember(meta.key) { mutableStateOf<IntArray?>(null) }
 
     LaunchedEffect(meta.key) {
         try {
-            val s = withContext(Dispatchers.IO) {
+            val loaded = withContext(Dispatchers.IO) {
                 val idx = PyramidIndex.load(library.indexFile(meta.key))
-                TileStore(library.packFile(meta.key), idx, tileCacheBytes(context)) { tick++ }.also { it.pinCoarseLevels() }
+                val s = TileStore(library.packFile(meta.key), idx).also { it.pinCoarseLevels() }
+                Triple(s, library.adjustments(meta.key), histogramOf(s))
             }
-            holder.store = s
-            store = s
+            holder.store = loaded.first
+            adj = loaded.second
+            histogram = loaded.third
+            store = loaded.first
         } catch (e: Exception) {
             error = e.message ?: "Couldn't read the tiles"
         }
     }
     DisposableEffect(meta.key) {
         onDispose { holder.store?.close() }
+    }
+    // Remember the adjustments for next time (once loaded, and after the slider settles).
+    LaunchedEffect(meta.key, adj, store) {
+        if (store == null) return@LaunchedEffect
+        delay(500)
+        withContext(Dispatchers.IO) { library.saveAdjustments(meta.key, adj) }
     }
 
     // Hide the system bars along with the overlays, for a full-screen picture.
@@ -306,6 +361,10 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
             if (window != null) WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
         }
     }
+    BackHandler(enabled = adjustOpen) {
+        adjustOpen = false
+        selected = null
+    }
 
     error?.let {
         Message("Couldn't open the tiles", it, onBack)
@@ -317,7 +376,57 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
         if (s == null) {
             CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Accent)
         } else {
-            TileCanvas(state, s, tick, Modifier.fillMaxSize()
+            val renderer = remember(s) { TileRenderer(s, textureBudget(context)) }
+            val gl = remember(s) { GlHolder() }
+            DisposableEffect(s) {
+                s.listener = renderer::onTileLoaded
+                DebugHooks.viewer = DebugHooks.Viewer(
+                    s,
+                    renderer,
+                    params = { if (state.viewW > 0f) FrameParams(state.t, state.orient, state.viewW, state.viewH, adj) else null },
+                    setAdjustments = { adj = it },
+                )
+                onDispose {
+                    s.listener = null
+                    renderer.release()
+                    if (DebugHooks.viewer?.store === s) DebugHooks.viewer = null
+                }
+            }
+            AndroidView(
+                factory = { ctx ->
+                    GLSurfaceView(ctx).apply {
+                        setEGLContextClientVersion(2)
+                        setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+                        preserveEGLContextOnPause = true
+                        setRenderer(renderer)
+                        renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                        renderer.requestRender = { requestRender() }
+                        gl.view = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            val lifecycle = LocalLifecycleOwner.current.lifecycle
+            DisposableEffect(lifecycle, s) {
+                val obs = LifecycleEventObserver { _, e ->
+                    when (e) {
+                        Lifecycle.Event.ON_RESUME -> gl.view?.onResume()
+                        Lifecycle.Event.ON_PAUSE -> gl.view?.onPause()
+                        else -> {}
+                    }
+                }
+                lifecycle.addObserver(obs)
+                onDispose { lifecycle.removeObserver(obs) }
+            }
+            // Every change of view or adjustments is a redraw on the GPU.
+            LaunchedEffect(renderer) {
+                snapshotFlow { FrameParams(state.t, state.orient, state.viewW, state.viewH, adj) }
+                    .collect {
+                        renderer.update(it)
+                        gl.view?.requestRender()
+                    }
+            }
+            Box(Modifier.fillMaxSize()
                 .onSizeChanged { state.onSize(it.width.toFloat(), it.height.toFloat()) }
                 .pointerInput(state) {
                     detectTapGestures(
@@ -354,37 +463,135 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.End))
                     .padding(top = 60.dp, end = 12.dp),
             ) {
-                MiniMap(state, st)
+                MiniMap(state, st, adj)
             }
         }
 
         AnimatedVisibility(overlays, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.BottomCenter)) {
-            Row(
+            Column(
                 Modifier.fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
                     .windowInsetsPadding(
                         WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.safeBottom),
-                    )
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    ),
             ) {
-                val level = ViewMath.chooseLevel(state.t.scale, meta.levels)
-                Column(Modifier.weight(1f)) {
-                    Text(ViewMath.zoomLabel(state.t.scale), color = Color.White, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Level ${level + 1} of ${meta.levels}" + if (level == 0) " (full detail)" else "",
-                        color = Color(0xFFB8C4CE), style = MaterialTheme.typography.labelSmall,
-                    )
+                if (adjustOpen) {
+                    AdjustPanel(adj, { adj = it }, selected, { selected = it }, histogram)
                 }
-                OutlinedButton(onClick = { state.animateFit() }) { Text("Fit", color = Color.White) }
-                Spacer(Modifier.size(10.dp))
-                OutlinedButton(onClick = { state.animateZoomTo(1f, state.viewW / 2, state.viewH / 2) }) {
-                    Text("100%", color = Color.White)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val level = ViewMath.chooseLevel(state.t.scale, meta.levels)
+                    Column(Modifier.weight(1f)) {
+                        Text(ViewMath.zoomLabel(state.t.scale), color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Level ${level + 1} of ${meta.levels}" + if (level == 0) " (full detail)" else "",
+                            color = Color(0xFFB8C4CE), style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        )
+                    }
+                    val compact = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    val adjusted = !adj.isIdentity
+                    OutlinedButton(
+                        onClick = {
+                            adjustOpen = !adjustOpen
+                            if (!adjustOpen) selected = null
+                        },
+                        contentPadding = compact,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (adjustOpen) Accent.copy(alpha = 0.22f) else Color.Transparent,
+                        ),
+                    ) { Text("Adjust", color = if (adjusted) Accent else Color.White) }
+                    Spacer(Modifier.size(8.dp))
+                    OutlinedButton(onClick = { state.animateFit() }, contentPadding = compact) { Text("Fit", color = Color.White) }
+                    Spacer(Modifier.size(8.dp))
+                    OutlinedButton(
+                        onClick = { state.animateZoomTo(1f, state.viewW / 2, state.viewH / 2) },
+                        contentPadding = compact,
+                    ) { Text("100%", color = Color.White) }
                 }
             }
         }
     }
     if (showInfo) InfoDialog(meta) { showInfo = false }
+}
+
+/** The Adjust panel: a chip per control; the selected one shows its slider. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun AdjustPanel(
+    adj: Adjustments,
+    onChange: (Adjustments) -> Unit,
+    selected: AdjustControl?,
+    onSelect: (AdjustControl?) -> Unit,
+    histogram: IntArray?,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(14.dp))
+            .background(Color(0xE0101418)).padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        if (selected != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(selected.label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.weight(1f))
+                Text(selected.valueText(adj), color = AccentWarm, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = { onChange(selected.reset(adj)) }, enabled = !selected.isDefault(adj)) { Text("Reset") }
+            }
+            if ((selected == AdjustControl.BLACK || selected == AdjustControl.WHITE) && histogram != null) {
+                LevelsHistogram(histogram, adj, Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 10.dp))
+            }
+            Slider(
+                value = selected.position(adj),
+                onValueChange = { onChange(selected.set(adj, it)) },
+                valueRange = selected.sliderRange,
+                colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent),
+            )
+        }
+        // Chips wrap onto a second line on a phone, so every control is in view.
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            for (c in AdjustControl.entries) {
+                val changed = !c.isDefault(adj)
+                FilterChip(
+                    selected = c == selected,
+                    onClick = { onSelect(if (c == selected) null else c) },
+                    label = { Text(if (changed) "${c.label} •" else c.label) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        labelColor = if (changed) AccentWarm else TextPrimary,
+                        selectedContainerColor = Accent.copy(alpha = 0.25f),
+                        selectedLabelColor = Accent,
+                    ),
+                )
+            }
+            TextButton(onClick = { onChange(Adjustments()) }, enabled = !adj.isIdentity) { Text("Reset all") }
+        }
+    }
+}
+
+/** Histogram of the picture's levels, with the parts set to black or white shaded and the points marked. */
+@Composable
+private fun LevelsHistogram(h: IntArray, adj: Adjustments, modifier: Modifier) {
+    val logs = remember(h) {
+        val l = FloatArray(256) { ln(1f + h[it]) }
+        val m = l.maxOrNull()?.takeIf { it > 0f } ?: 1f
+        FloatArray(256) { l[it] / m }
+    }
+    Canvas(modifier) {
+        val bw = size.width / 256f
+        for (i in 0 until 256) {
+            val bh = logs[i] * size.height
+            drawRect(Color(0xFF8FA3B3), topLeft = Offset(i * bw, size.height - bh), size = androidx.compose.ui.geometry.Size(bw + 0.5f, bh))
+        }
+        val bx = adj.black * size.width
+        val wx = adj.white * size.width
+        drawRect(Color(0x99000000), topLeft = Offset.Zero, size = androidx.compose.ui.geometry.Size(bx, size.height))
+        drawRect(Color(0x99000000), topLeft = Offset(wx, 0f), size = androidx.compose.ui.geometry.Size(size.width - wx, size.height))
+        drawLine(Color.White, Offset(bx, 0f), Offset(bx, size.height), strokeWidth = 2.dp.toPx())
+        drawLine(AccentWarm, Offset(wx, 0f), Offset(wx, size.height), strokeWidth = 2.dp.toPx())
+    }
 }
 
 /** Pinch to zoom, drag to pan, fling. Taps are left for detectTapGestures. */
@@ -421,86 +628,31 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
     }
 }
 
-@Composable
-private fun TileCanvas(state: ViewerState, store: TileStore, tick: Int, modifier: Modifier) {
-    val idx = store.index
-    val paint = remember { Paint().apply { isAntiAlias = false } }
-    val matrix = remember { Matrix() }
-    val src = remember { Rect() }
-    val dst = remember { RectF() }
-    Canvas(modifier) {
-        @Suppress("UNUSED_EXPRESSION") tick  // redraw when tiles arrive
-        val t = state.t
-        if (state.viewW <= 0f) return@Canvas
-        val o = state.orient
-        val levels = idx.levels.size
-        val level = ViewMath.chooseLevel(t.scale, levels)
-        val rect = ViewMath.visibleImageRect(t, o, idx.width, idx.height, size.width, size.height) ?: return@Canvas
-        val wanted = ArrayList<TileRef>(ViewMath.tilesFor(rect, level, idx.levels[level], idx.tileSize))
-        // Then the next coarser level, so zooming out is smooth too.
-        if (level + 1 < levels) wanted += ViewMath.tilesFor(rect, level + 1, idx.levels[level + 1], idx.tileSize)
-        store.request(wanted)
-
-        // Pixels stay crisp (no smoothing) once each image pixel is two or more screen pixels.
-        paint.isFilterBitmap = t.scale < 2f
-        val T = idx.tileSize
-
-        fun draw(lv: Int, tx: Int, ty: Int, bmp: Bitmap, l: Int, tp: Int, r: Int, b: Int) {
-            val f = (1 shl lv).toFloat()
-            src.set(l, tp, r, b)
-            dst.set((tx * T + l) * f, (ty * T + tp) * f, (tx * T + r) * f, (ty * T + b) * f)
-            drawIntoCanvas { it.nativeCanvas.drawBitmap(bmp, src, dst, paint) }
+/** Overview of the whole picture with the visible area outlined; tap or drag to move there. */
+/** The coarsest tiles with the adjustments applied (on the CPU; they are small). */
+private fun adjustedTop(store: TileStore, adj: Adjustments): Map<Long, Bitmap> {
+    val top = store.index.levels.size - 1
+    val tiles = store.pinnedTiles.filterKeys { TileStore.levelOf(it) == top }
+    if (adj.isIdentity) return tiles
+    val lut = adj.lut()
+    return tiles.mapValues { (_, b) ->
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        for (i in px.indices) {
+            val c = px[i]
+            px[i] = (c and -0x1000000) or (lut[(c shr 16) and 255] shl 16) or (lut[(c shr 8) and 255] shl 8) or lut[c and 255]
         }
-
-        drawIntoCanvas { c ->
-            val nc = c.nativeCanvas
-            nc.save()
-            matrix.setValues(
-                floatArrayOf(
-                    o.a * t.scale, o.b * t.scale, o.c * t.scale + t.tx,
-                    o.d * t.scale, o.e * t.scale, o.f * t.scale + t.ty,
-                    0f, 0f, 1f,
-                ),
-            )
-            nc.concat(matrix)
-            nc.clipRect(0f, 0f, idx.width.toFloat(), idx.height.toFloat())
-        }
-        // 1. The coarsest level everywhere, so there are never holes.
-        val top = levels - 1
-        val topLv = idx.levels[top]
-        for (ty in 0 until topLv.tilesY) for (tx in 0 until topLv.tilesX) {
-            store.get(top, tx, ty)?.let { draw(top, tx, ty, it, 0, 0, it.width, it.height) }
-        }
-        // 2. Each visible tile at the wanted level, or the best coarser tile we have for its area.
-        if (level < top) {
-            for (ref in wanted) {
-                if (ref.level != level) continue
-                val bmp = store.get(level, ref.tx, ref.ty)
-                if (bmp != null) {
-                    draw(level, ref.tx, ref.ty, bmp, 0, 0, bmp.width, bmp.height)
-                    continue
-                }
-                for (d in 1..min(8, top - level - 1)) {
-                    val ax = ref.tx shr d
-                    val ay = ref.ty shr d
-                    val anc = store.get(level + d, ax, ay) ?: continue
-                    val part = T shr d
-                    val l = (ref.tx - (ax shl d)) * part
-                    val tp = (ref.ty - (ay shl d)) * part
-                    val r = min(l + part, anc.width)
-                    val b = min(tp + part, anc.height)
-                    if (r > l && b > tp) draw(level + d, ax, ay, anc, l, tp, r, b)
-                    break
-                }
-            }
-        }
-        drawIntoCanvas { it.nativeCanvas.restore() }
+        Bitmap.createBitmap(px, b.width, b.height, Bitmap.Config.ARGB_8888)
     }
 }
 
-/** Overview of the whole picture with the visible area outlined; tap or drag to move there. */
 @Composable
-private fun MiniMap(state: ViewerState, store: TileStore) {
+private fun MiniMap(state: ViewerState, store: TileStore, adj: Adjustments) {
+    var tiles by remember(store) { mutableStateOf(adjustedTop(store, Adjustments())) }
+    LaunchedEffect(store, adj) {
+        delay(60)  // while a slider moves, catch up a few times a second
+        tiles = withContext(Dispatchers.Default) { adjustedTop(store, adj) }
+    }
     val density = LocalDensity.current
     val maxPx = with(density) { 132.dp.toPx() }
     val k = min(maxPx / state.dispW, maxPx / state.dispH)
@@ -526,7 +678,7 @@ private fun MiniMap(state: ViewerState, store: TileStore) {
             val lv = idx.levels[top]
             val f = (1 shl top).toFloat()
             for (ty in 0 until lv.tilesY) for (tx in 0 until lv.tilesX) {
-                val bmp = store.get(top, tx, ty) ?: continue
+                val bmp = tiles[TileStore.key(top, tx, ty)] ?: continue
                 val x0 = tx * idx.tileSize * f
                 val y0 = ty * idx.tileSize * f
                 nc.drawBitmap(bmp, null, RectF(x0, y0, x0 + bmp.width * f, y0 + bmp.height * f), paint)
