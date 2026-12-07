@@ -15,6 +15,7 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
 - **Viewer:**
   - Pinch to zoom; drag and fling to pan; double-tap zooms ×2.5 (double-tap at maximum zoom returns to the whole picture).
   - A single tap hides or shows the controls and the system bars.
+  - **Swipe between pictures:** at Fit (whole picture in view), swipe left for the next picture in the library and right for the previous one. The next picture slides in as you drag; a short, quick flick is enough. At the first or last picture the swipe springs back. When zoomed in, dragging pans as usual. The order is the library's order when you opened the viewer, and swiping doesn't reorder the library.
   - **Fit** shows the whole picture; **100%** shows one image pixel per screen pixel. Zoom goes up to 800%, and above 200% pixels are drawn sharp, not smoothed.
   - The bottom-left readout shows the zoom and which pyramid level is on screen.
   - When zoomed in, an overview map (top right) outlines the visible area. Tap or drag on it to move.
@@ -57,7 +58,8 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
 9. Rotate the phone in the viewer: the same spot should stay centred.
 10. On the Tab S6 in landscape, check that the library grid shows more columns and the viewer fills the screen.
 11. **Remove tiles** and **Delete all tiles** should free space (shown at the bottom of the library).
-12. **Adjust:** tap each chip, drag its slider and check the picture changes live while zoomed in and while panning. Black/white point show a histogram. Reset and Reset all work. Leave and reopen the picture: settings are kept.
+12. **Swipe:** at Fit, swipe left and right through the library. The next picture follows your finger and opens without a black flash; it stops at both ends. Zoomed in, a sideways drag pans instead. Two fingers mid-swipe turn it into a pinch.
+13. **Adjust:** tap each chip, drag its slider and check the picture changes live while zoomed in and while panning. Black/white point show a histogram. Reset and Reset all work. Leave and reopen the picture: settings are kept.
 
 ## Building
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.Velocity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.ln
@@ -34,6 +35,26 @@ class ViewerState(val imgW: Int, val imgH: Int, val orientation: Int, private va
 
     private var animJob: Job? = null
     private var sized = false
+
+    /**
+     * Sideways offset of the picture while swiping to the next or previous one (screen pixels).
+     * Negative = moving left, towards the next picture.
+     */
+    var swipeX by mutableStateOf(0f)
+        private set
+    private var swipeRaw = 0f
+    private var swipeJob: Job? = null
+    /** True while a swipe is settling (springing back, or sliding off to change picture). */
+    val swipeBusy get() = swipeJob?.isActive == true
+
+    /** Whole picture in view (or smaller): sideways swipes change picture instead of panning. */
+    val atFit get() = viewW > 0f && t.scale <= fitScale * 1.02f
+
+    /** The transform to draw with, including any swipe offset. */
+    val drawT get() = if (swipeX == 0f) t else ViewTransform(t.scale, t.tx + swipeX, t.ty)
+
+    /** Gap between neighbouring pictures while swiping. */
+    val swipeGap get() = viewW * 0.04f
 
     val fitScale get() = ViewMath.fit(dispW, dispH, viewW, viewH).scale
     val maxScale get() = ViewMath.maxScale(dispW, dispH, viewW, viewH)
@@ -125,6 +146,34 @@ class ViewerState(val imgW: Int, val imgH: Int, val orientation: Int, private va
                 t = ViewTransform(s, viewW / 2 - cu * s, viewH / 2 - cv * s)
             }
             t = b
+        }
+    }
+
+    /** Finger moved sideways by dx during a swipe. Past the first or last picture it only stretches a little. */
+    fun swipeBy(dx: Float, canGo: (Int) -> Boolean) {
+        swipeRaw += dx
+        val dir = if (swipeRaw < 0f) 1 else -1
+        swipeX = if (swipeRaw == 0f || canGo(dir)) swipeRaw else swipeRaw * 0.25f
+    }
+
+    /**
+     * Finger lifted (vx = sideways speed, px/s). Changes picture if the swipe went far or fast
+     * enough and there is one that way; otherwise springs back.
+     */
+    fun endSwipe(vx: Float, canGo: (Int) -> Boolean, go: (Int) -> Unit) {
+        val x = swipeX
+        swipeRaw = 0f
+        if (x == 0f) return
+        val dir = if (x < 0f) 1 else -1
+        val fast = abs(vx) > 700f && (vx < 0f) == (x < 0f)
+        val commit = canGo(dir) && (abs(x) > viewW * 0.22f || (fast && abs(x) > viewW * 0.03f))
+        val target = if (commit) -dir * (viewW + swipeGap) else 0f
+        swipeJob?.cancel()
+        swipeJob = scope.launch {
+            AnimationState(x).animateTo(target, tween(if (commit) 220 else 200, easing = FastOutSlowInEasing)) {
+                swipeX = value
+            }
+            if (commit) go(dir)
         }
     }
 

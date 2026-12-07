@@ -74,6 +74,9 @@ class DebugHarness : ContentProvider() {
                     "tap" -> tap(a, x, y, 0)
                     "drag" -> drag(a, x, y, i.getFloatExtra("dx", 0f), i.getFloatExtra("dy", 0f))
                     "pinch" -> pinch(a, x, y, i.getFloatExtra("f", 2f))
+                    "flick" -> flick(a, x, y, i.getFloatExtra("dx", 0f))
+                    "hold" -> hold(a, x, y, i.getFloatExtra("dx", 0f))
+                    "lift" -> lift(a)
                 }
             }
         }
@@ -227,6 +230,43 @@ class DebugHarness : ContentProvider() {
                 }
             }, 30L * k)
         }
+    }
+
+    /** A quick sideways flick: short, fast, lifted while still moving. */
+    private fun flick(a: Activity, x: Float, y: Float, dx: Float) {
+        val t0 = SystemClock.uptimeMillis()
+        val steps = 6
+        send(a, MotionEvent.ACTION_DOWN, t0, t0, listOf(x to y))
+        for (k in 1..steps) {
+            main.postDelayed({
+                val p = listOf((x + dx * k / steps) to y)
+                send(a, MotionEvent.ACTION_MOVE, t0, SystemClock.uptimeMillis(), p)
+                if (k == steps) send(a, MotionEvent.ACTION_UP, t0, SystemClock.uptimeMillis(), p)
+            }, 12L * k)
+        }
+    }
+
+    private var held: Triple<Long, Float, Float>? = null
+
+    /** Drag sideways and keep the finger down (for a screenshot mid-swipe); "lift" ends it. */
+    private fun hold(a: Activity, x: Float, y: Float, dx: Float) {
+        val t0 = SystemClock.uptimeMillis()
+        val steps = 10
+        send(a, MotionEvent.ACTION_DOWN, t0, t0, listOf(x to y))
+        for (k in 1..steps) {
+            main.postDelayed({
+                send(a, MotionEvent.ACTION_MOVE, t0, SystemClock.uptimeMillis(), listOf((x + dx * k / steps) to y))
+            }, 30L * k)
+        }
+        held = Triple(t0, x + dx, y)
+    }
+
+    private fun lift(a: Activity) {
+        val (t0, x, y) = held ?: return
+        held = null
+        // Hold still first, so the release is slow.
+        send(a, MotionEvent.ACTION_MOVE, t0, SystemClock.uptimeMillis(), listOf(x to y))
+        main.postDelayed({ send(a, MotionEvent.ACTION_UP, t0, SystemClock.uptimeMillis(), listOf(x to y)) }, 150)
     }
 
     private fun pinch(a: Activity, x: Float, y: Float, f: Float) {

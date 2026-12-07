@@ -304,7 +304,7 @@ private fun EntryCard(
 private val Color0 = androidx.compose.ui.graphics.Color(0xFF0A0D11)
 
 /** The top pyramid level (one small tile), turned the right way up. */
-private fun loadThumbnail(library: Library, meta: PyramidMeta): Bitmap? = try {
+internal fun loadThumbnail(library: Library, meta: PyramidMeta): Bitmap? = try {
     val idx = PyramidIndex.load(library.indexFile(meta.key))
     val top = idx.levels.last()
     val bytes = ByteArray(top.length(0, 0))

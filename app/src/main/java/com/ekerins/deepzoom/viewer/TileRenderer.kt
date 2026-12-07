@@ -122,6 +122,9 @@ class TileRenderer(
         private set
     @Volatile var textureCount = 0
         private set
+
+    /** Called (on the GL thread) once the first real frame, with the coarse levels, has been drawn. */
+    @Volatile var onFirstFrame: (() -> Unit)? = null
     val pendingCount: Int get() = pending.size
 
     fun update(p: FrameParams) {
@@ -258,6 +261,7 @@ class TileRenderer(
 
         framesDrawn++
         textureCount = textures.size
+        onFirstFrame?.let { onFirstFrame = null; it() }
 
         // 5. More tiles waiting? Draw again.
         if (pending.isNotEmpty()) requestRender()

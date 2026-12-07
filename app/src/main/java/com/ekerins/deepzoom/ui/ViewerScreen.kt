@@ -43,7 +43,14 @@ import com.ekerins.deepzoom.viewer.DebugHooks
 import com.ekerins.deepzoom.viewer.FrameParams
 import com.ekerins.deepzoom.viewer.TileRenderer
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -126,15 +133,18 @@ import kotlin.math.min
 fun ViewerScreen(vm: AppViewModel, key: String) {
     val jobs by BuildManager.jobs.collectAsStateWithLifecycle()
     val job = jobs[key]
-    var meta by remember(key) { mutableStateOf<PyramidMeta?>(null) }
-    var checked by remember(key) { mutableStateOf(false) }
+    // (key, its meta) once looked up. Kept across keys so that after a swipe the old picture
+    // stays on screen (slid off, with the new one's preview in its place) until the new one is read.
+    var loaded by remember { mutableStateOf<Pair<String, PyramidMeta?>?>(null) }
     LaunchedEffect(key, job?.status) {
-        meta = withContext(Dispatchers.IO) { vm.library.meta(key) }
-        checked = true
+        loaded = key to withContext(Dispatchers.IO) { vm.library.meta(key) }
     }
-    val m = meta
+    val cur = loaded?.takeIf { it.first == key }
+    val checked = cur != null
+    val swiping = vm.handoff?.first == key
+    val m = cur?.second ?: loaded?.second?.takeIf { !checked && swiping }
     when {
-        m != null -> TiledViewer(m, vm.library, onBack = { vm.back() })
+        m != null -> TiledViewer(m, vm, onBack = { vm.back() })
         job != null && job.active -> BuildProgress(job, onCancel = { BuildManager.cancel(key) }, onBack = { vm.back() })
         job?.status == JobStatus.FAILED -> Message(
             "Couldn't build the tiles", job.error ?: "Unknown error", onBack = { vm.back() },
@@ -309,7 +319,8 @@ private fun histogramOf(store: TileStore): IntArray {
 }
 
 @Composable
-private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit) {
+private fun TiledViewer(meta: PyramidMeta, vm: AppViewModel, onBack: () -> Unit) {
+    val library = vm.library
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember(meta.key) { ViewerState(meta.width, meta.height, meta.orientation, scope) }
@@ -322,6 +333,22 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
     var adjustOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<AdjustControl?>(null) }
     var histogram by remember(meta.key) { mutableStateOf<IntArray?>(null) }
+    // The pictures either side in the library (-1 before, 1 after), with small previews for swiping.
+    var neighbours by remember(meta.key) { mutableStateOf<Map<Int, Neighbour>>(emptyMap()) }
+    // Preview handed over by the swipe that opened this picture, shown until the GPU has drawn it.
+    val handoff = remember(meta.key) { vm.handoff?.takeIf { it.first == meta.key }?.second }
+    var glReady by remember(meta.key) { mutableStateOf(false) }
+    LaunchedEffect(glReady) { if (glReady && vm.handoff?.first == meta.key) vm.handoff = null }
+
+    LaunchedEffect(meta.key) {
+        neighbours = withContext(Dispatchers.IO) { loadNeighbours(vm, meta.key) }
+    }
+    val nav = remember(meta.key) {
+        SwipeNav(
+            canGo = { neighbours[it] != null },
+            go = { dir -> neighbours[dir]?.let { vm.swipeTo(it.key, it.preview) } },
+        )
+    }
 
     LaunchedEffect(meta.key) {
         try {
@@ -374,16 +401,23 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         val s = store
         if (s == null) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Accent)
+            if (handoff != null) FitPreview(handoff) { 0f }
+            else CircularProgressIndicator(Modifier.align(Alignment.Center).size(36.dp), color = Accent)
         } else {
             val renderer = remember(s) { TileRenderer(s, textureBudget(context)) }
             val gl = remember(s) { GlHolder() }
             DisposableEffect(s) {
                 s.listener = renderer::onTileLoaded
+                renderer.onFirstFrame = {
+                    scope.launch {
+                        delay(60)  // let that frame reach the screen
+                        glReady = true
+                    }
+                }
                 DebugHooks.viewer = DebugHooks.Viewer(
                     s,
                     renderer,
-                    params = { if (state.viewW > 0f) FrameParams(state.t, state.orient, state.viewW, state.viewH, adj) else null },
+                    params = { if (state.viewW > 0f) FrameParams(state.drawT, state.orient, state.viewW, state.viewH, adj) else null },
                     setAdjustments = { adj = it },
                 )
                 onDispose {
@@ -420,12 +454,13 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
             }
             // Every change of view or adjustments is a redraw on the GPU.
             LaunchedEffect(renderer) {
-                snapshotFlow { FrameParams(state.t, state.orient, state.viewW, state.viewH, adj) }
+                snapshotFlow { FrameParams(state.drawT, state.orient, state.viewW, state.viewH, adj) }
                     .collect {
                         renderer.update(it)
                         gl.view?.requestRender()
                     }
             }
+            if (handoff != null && !glReady) FitPreview(handoff) { 0f }
             Box(Modifier.fillMaxSize()
                 .onSizeChanged { state.onSize(it.width.toFloat(), it.height.toFloat()) }
                 .pointerInput(state) {
@@ -434,7 +469,15 @@ private fun TiledViewer(meta: PyramidMeta, library: Library, onBack: () -> Unit)
                         onDoubleTap = { p -> state.doubleTap(p) },
                     )
                 }
-                .pointerInput(state) { transformGestures(state) })
+                .pointerInput(state) { transformGestures(state, nav) })
+        }
+        // While swiping, the next (or previous) picture slides in beside this one.
+        val sx = state.swipeX
+        if (sx != 0f) {
+            val dir = if (sx < 0f) 1 else -1
+            neighbours[dir]?.preview?.let { b ->
+                FitPreview(b) { state.swipeX + dir * (state.viewW + state.swipeGap) }
+            }
         }
 
         AnimatedVisibility(overlays, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.TopCenter)) {
@@ -594,27 +637,56 @@ private fun LevelsHistogram(h: IntArray, adj: Adjustments, modifier: Modifier) {
     }
 }
 
-/** Pinch to zoom, drag to pan, fling. Taps are left for detectTapGestures. */
-private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transformGestures(state: ViewerState) {
+/** Moving between the pictures of the library by swiping at Fit. dir: -1 previous, 1 next. */
+private class SwipeNav(val canGo: (Int) -> Boolean, val go: (Int) -> Unit)
+
+/**
+ * Pinch to zoom, drag to pan, fling. With the whole picture in view, a sideways one-finger
+ * swipe moves to the next or previous picture instead. Taps are left for detectTapGestures.
+ */
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transformGestures(state: ViewerState, nav: SwipeNav) {
     val slop = viewConfiguration.touchSlop
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
-        state.stopAnimation()
+        // A swipe that is already sliding to the next picture finishes first.
+        val settling = state.swipeBusy
+        if (!settling) state.stopAnimation()
+        val fitAtStart = state.atFit
         val tracker = VelocityTracker()
         tracker.addPosition(down.uptimeMillis, down.position)
         var moving = false
+        var swiping = false
         var multi = false
         var travel = 0f
+        var acc = Offset.Zero
         while (true) {
             val ev = awaitPointerEvent()
             val pressed = ev.changes.filter { it.pressed }
             if (pressed.isEmpty()) break
-            if (pressed.size > 1) multi = true
+            if (settling) continue
+            if (pressed.size > 1) {
+                multi = true
+                // A second finger turns a swipe back into pinch-zoom.
+                if (swiping) {
+                    swiping = false
+                    moving = true
+                    state.endSwipe(0f, { false }, {})
+                }
+            }
             val zoom = ev.calculateZoom()
             val pan = ev.calculatePan()
-            if (!moving) {
+            if (!moving && !swiping) {
                 travel += pan.getDistance()
-                if (travel > slop || (multi && zoom != 1f)) moving = true
+                acc += pan
+                if (travel > slop || (multi && zoom != 1f)) {
+                    if (!multi && fitAtStart && abs(acc.x) > abs(acc.y)) {
+                        swiping = true
+                        state.swipeBy(acc.x, nav.canGo)
+                    } else moving = true
+                }
+            } else if (swiping) {
+                state.swipeBy(pan.x, nav.canGo)
+                ev.changes.forEach { if (it.positionChanged()) it.consume() }
             }
             if (moving) {
                 val c = ev.calculateCentroid(useCurrent = true)
@@ -624,7 +696,59 @@ private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.transfor
             }
             if (!multi && pressed.size == 1) tracker.addPosition(pressed[0].uptimeMillis, pressed[0].position)
         }
-        if (moving && !multi) state.fling(tracker.calculateVelocity())
+        if (swiping) state.endSwipe(tracker.calculateVelocity().x, nav.canGo, nav.go)
+        else if (moving && !multi) state.fling(tracker.calculateVelocity())
+    }
+}
+
+/** A neighbouring picture: its key and a small preview (the top tile, upright, with its adjustments). */
+private class Neighbour(val key: String, val preview: Bitmap?)
+
+private fun loadNeighbours(vm: AppViewModel, key: String): Map<Int, Neighbour> {
+    val out = HashMap<Int, Neighbour>()
+    for (dir in intArrayOf(-1, 1)) {
+        while (true) {
+            val k = vm.neighbour(key, dir) ?: break
+            val m = vm.library.meta(k)
+            if (m == null) {
+                vm.forgetBrowse(k)  // removed since the viewer opened
+                continue
+            }
+            val adj = vm.library.adjustments(k)
+            out[dir] = Neighbour(k, loadThumbnail(vm.library, m)?.let { applyAdjustments(it, adj) })
+            break
+        }
+    }
+    return out
+}
+
+/** A copy of a small bitmap with the adjustments applied (on the CPU). */
+private fun applyAdjustments(b: Bitmap, adj: Adjustments): Bitmap {
+    if (adj.isIdentity) return b
+    val lut = adj.lut()
+    val px = IntArray(b.width * b.height)
+    b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+    for (i in px.indices) {
+        val c = px[i]
+        px[i] = (c and -0x1000000) or (lut[(c shr 16) and 255] shl 16) or (lut[(c shr 8) and 255] shl 8) or lut[c and 255]
+    }
+    return Bitmap.createBitmap(px, b.width, b.height, Bitmap.Config.ARGB_8888)
+}
+
+/** A preview drawn the way Fit shows the picture, shifted sideways by offsetX (read at draw time). */
+@Composable
+private fun FitPreview(b: Bitmap, offsetX: () -> Float) {
+    val img = remember(b) { b.asImageBitmap() }
+    Canvas(Modifier.fillMaxSize()) {
+        val k = min(size.width / b.width, size.height / b.height)
+        val w = b.width * k
+        val h = b.height * k
+        drawImage(
+            img,
+            dstOffset = IntOffset(((size.width - w) / 2f + offsetX()).roundToInt(), ((size.height - h) / 2f).roundToInt()),
+            dstSize = IntSize(w.roundToInt(), h.roundToInt()),
+            filterQuality = FilterQuality.Medium,
+        )
     }
 }
 
@@ -634,16 +758,7 @@ private fun adjustedTop(store: TileStore, adj: Adjustments): Map<Long, Bitmap> {
     val top = store.index.levels.size - 1
     val tiles = store.pinnedTiles.filterKeys { TileStore.levelOf(it) == top }
     if (adj.isIdentity) return tiles
-    val lut = adj.lut()
-    return tiles.mapValues { (_, b) ->
-        val px = IntArray(b.width * b.height)
-        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
-        for (i in px.indices) {
-            val c = px[i]
-            px[i] = (c and -0x1000000) or (lut[(c shr 16) and 255] shl 16) or (lut[(c shr 8) and 255] shl 8) or lut[c and 255]
-        }
-        Bitmap.createBitmap(px, b.width, b.height, Bitmap.Config.ARGB_8888)
-    }
+    return tiles.mapValues { (_, b) -> applyAdjustments(b, adj) }
 }
 
 @Composable

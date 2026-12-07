@@ -49,9 +49,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * The library order when the viewer was opened, for swiping between pictures. Fixed while
+     * viewing, so the order doesn't shuffle as pictures are opened.
+     */
+    private var browse: List<String> = emptyList()
+
+    /** A picture's preview, handed from the swipe to the viewer that opens next (avoids a black flash). */
+    var handoff: Pair<String, android.graphics.Bitmap>? = null
+
+    private fun startBrowsing(key: String) {
+        val keys = entries.value.map { it.key }
+        browse = if (key in keys) keys else listOf(key) + keys
+        handoff = null
+    }
+
+    /** The picture before (dir = -1) or after (dir = 1) this one in the library, if any. */
+    fun neighbour(key: String, dir: Int): String? {
+        val i = browse.indexOf(key)
+        return if (i < 0) null else browse.getOrNull(i + dir)
+    }
+
     fun openKey(key: String) {
+        startBrowsing(key)
         screen.value = Screen.Viewer(key)
         viewModelScope.launch(Dispatchers.IO) { library.touch(key) }
+    }
+
+    /** Swiped to a neighbouring picture. The library order is left as it is. */
+    fun swipeTo(key: String, preview: android.graphics.Bitmap?) {
+        handoff = preview?.let { key to it }
+        screen.value = Screen.Viewer(key)
+    }
+
+    /** A picture was removed while browsing (e.g. its tiles were deleted). */
+    fun forgetBrowse(key: String) {
+        browse = browse - key
     }
 
     // Identifies the latest openUri call, so an older one finishing late doesn't change the screen.
@@ -82,7 +115,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     BuildManager.enqueue(key, uri, info, pfd)
                 }
                 // If they've gone back to the library meanwhile, the build carries on and shows there.
-                if (stillOpening()) screen.value = Screen.Viewer(key)
+                if (stillOpening()) {
+                    startBrowsing(key)
+                    screen.value = Screen.Viewer(key)
+                }
             } catch (e: SecurityException) {
                 if (stillOpening()) screen.value = Screen.LibraryScreen
                 message.value = "Deep Zoom isn't allowed to read that file. Try opening it from the Open image button."
