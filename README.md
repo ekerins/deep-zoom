@@ -15,14 +15,14 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
 - **Viewer:**
   - Pinch to zoom; drag and fling to pan; double-tap zooms ×2.5 (double-tap at maximum zoom returns to the whole picture).
   - A single tap hides or shows the controls and the system bars.
-  - **Swipe between pictures:** at Fit (whole picture in view), swipe left for the next picture in the library and right for the previous one. The next picture slides in as you drag; a short, quick flick is enough. At the first or last picture the swipe springs back. When zoomed in, dragging pans as usual. The order is the library's order when you opened the viewer, and swiping doesn't reorder the library.
+  - **Swipe between pictures:** at Fit (whole picture in view), swipe left for the next picture in the library and right for the previous one. The next picture slides in as you drag; a short, quick flick is enough. At the first or last picture the swipe springs back. When zoomed in, dragging pans as usual. The order is the library's order (which you can rearrange by dragging).
   - **Fit** shows the whole picture; **100%** shows one image pixel per screen pixel. Zoom goes up to 800%, and above 200% pixels are drawn sharp, not smoothed.
   - The bottom-left readout shows the zoom and which pyramid level is on screen.
   - When zoomed in, an overview map (top right) outlines the visible area. Tap or drag on it to move.
   - Coarse tiles fill in first and sharper ones replace them as they load, centre first.
   - EXIF orientation is respected (JPEG and PNG), read by the decoder in the same pass as the pixels.
   - **Adjust** (bottom bar) opens a panel of chips: **Brightness, Contrast, Gamma, Black point, White point**. Tap a chip to show its slider; the whole picture (and the overview map) changes live as you drag. Black and white points show a histogram of the picture with the current levels marked. Changed controls are marked in amber; **Reset** resets one, **Reset all** resets everything. Settings are remembered per picture. Back closes the panel.
-- **Library:** every picture opened before, with a thumbnail, size and megapixels. Long-press or ⋮ gives **Details** (type, file size, tiles, levels, build time) and **Remove tiles**. ⋮ at the top gives **Delete all tiles**. Your original pictures are never changed. A picture is recognised by its name, size and date, so it opens instantly however you reach it.
+- **Library:** every picture opened before, with a thumbnail, size and megapixels. **Rearrange** by long-pressing a card until it lifts, then dragging it to a new place (the list scrolls when you hold it near the top or bottom). The order is saved and is also the order for swiping in the viewer; new pictures go at the top, and opening a picture doesn't move it. A long press without dragging, or ⋮, gives **Details** (type, file size, tiles, levels, build time) and **Remove tiles**. ⋮ at the top gives **Delete all tiles**. Your original pictures are never changed. A picture is recognised by its name, size and date, so it opens instantly however you reach it.
 
 ## How it works
 
@@ -59,7 +59,8 @@ Download **DeepZoom.apk** from the latest release on the Releases page and open 
 10. On the Tab S6 in landscape, check that the library grid shows more columns and the viewer fills the screen.
 11. **Remove tiles** and **Delete all tiles** should free space (shown at the bottom of the library).
 12. **Swipe:** at Fit, swipe left and right through the library. The next picture follows your finger and opens without a black flash; it stops at both ends. Zoomed in, a sideways drag pans instead. Two fingers mid-swipe turn it into a pinch.
-13. **Adjust:** tap each chip, drag its slider and check the picture changes live while zoomed in and while panning. Black/white point show a histogram. Reset and Reset all work. Leave and reopen the picture: settings are kept.
+13. **Rearrange:** long-press a card, drag it to another place and let go. The other cards move aside; the new order stays after closing the app, and swiping in the viewer follows it. Drag to the bottom of a long library: it scrolls. A long press without moving opens the menu; a tap still opens the picture; scrolling still works.
+14. **Adjust:** tap each chip, drag its slider and check the picture changes live while zoomed in and while panning. Black/white point show a histogram. Reset and Reset all work. Leave and reopen the picture: settings are kept.
 
 ## Building
 

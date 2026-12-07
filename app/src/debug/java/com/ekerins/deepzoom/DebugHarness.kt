@@ -77,6 +77,7 @@ class DebugHarness : ContentProvider() {
                     "flick" -> flick(a, x, y, i.getFloatExtra("dx", 0f))
                     "hold" -> hold(a, x, y, i.getFloatExtra("dx", 0f))
                     "lift" -> lift(a)
+                    "longdrag" -> longDrag(a, x, y, i.getFloatExtra("dx", 0f), i.getFloatExtra("dy", 0f), i.getLongExtra("hold", 0L))
                 }
             }
         }
@@ -243,6 +244,21 @@ class DebugHarness : ContentProvider() {
                 send(a, MotionEvent.ACTION_MOVE, t0, SystemClock.uptimeMillis(), p)
                 if (k == steps) send(a, MotionEvent.ACTION_UP, t0, SystemClock.uptimeMillis(), p)
             }, 12L * k)
+        }
+    }
+
+    /** Long press, then drag by (dx, dy) and lift; with dx = dy = 0 it's a plain long press. Holds for `hold` ms at the end. */
+    private fun longDrag(a: Activity, x: Float, y: Float, dx: Float, dy: Float, hold: Long) {
+        val t0 = SystemClock.uptimeMillis()
+        val steps = 20
+        send(a, MotionEvent.ACTION_DOWN, t0, t0, listOf(x to y))
+        for (k in 1..steps) {
+            main.postDelayed({
+                send(a, MotionEvent.ACTION_MOVE, t0, SystemClock.uptimeMillis(), listOf((x + dx * k / steps) to (y + dy * k / steps)))
+                if (k == steps) main.postDelayed({
+                    send(a, MotionEvent.ACTION_UP, t0, SystemClock.uptimeMillis(), listOf((x + dx) to (y + dy)))
+                }, 200 + hold)
+            }, 900L + 40L * k)
         }
     }
 

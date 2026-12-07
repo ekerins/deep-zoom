@@ -8,6 +8,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.ekerins.deepzoom.viewer.Adjustments
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -62,9 +63,41 @@ class Library(context: Context) {
         null
     }
 
-    fun all(): List<PyramidMeta> =
-        (root.listFiles() ?: emptyArray()).filter { it.isDirectory }.mapNotNull { meta(it.name) }
-            .sortedByDescending { it.lastOpened }
+    private val orderFile get() = File(root, "order.json")
+
+    private fun readOrder(): List<String>? = try {
+        if (orderFile.exists()) json.decodeFromString<List<String>>(orderFile.readText()) else null
+    } catch (_: Exception) {
+        null
+    }
+
+    /** Save the library order (picture keys, first to last), as arranged by dragging. */
+    @Synchronized
+    fun saveOrder(keys: List<String>) {
+        val tmp = File(root, "order.json.tmp")
+        tmp.writeText(json.encodeToString(keys))
+        tmp.renameTo(orderFile)
+    }
+
+    /**
+     * Every picture in the library, in the user's order. Pictures new to the library go at the
+     * top, newest first. Before any order was saved, it starts as most recently opened first.
+     */
+    @Synchronized
+    fun all(): List<PyramidMeta> {
+        val metas = (root.listFiles() ?: emptyArray()).filter { it.isDirectory }.mapNotNull { meta(it.name) }
+        val order = readOrder()
+        val out = if (order == null) {
+            metas.sortedByDescending { it.lastOpened }
+        } else {
+            val pos = order.withIndex().associate { (i, k) -> k to i }
+            val (known, fresh) = metas.partition { it.key in pos }
+            fresh.sortedByDescending { it.builtAt } + known.sortedBy { pos.getValue(it.key) }
+        }
+        val keys = out.map { it.key }
+        if (keys != order) saveOrder(keys)
+        return out
+    }
 
     fun save(meta: PyramidMeta) {
         val tmp = File(dir(meta.key), "meta.json.tmp")
@@ -91,8 +124,10 @@ class Library(context: Context) {
         meta(key)?.let { save(it.copy(lastOpened = System.currentTimeMillis())) }
     }
 
+    @Synchronized
     fun delete(key: String) {
         dir(key).deleteRecursively()
+        readOrder()?.let { o -> if (key in o) saveOrder(o - key) }
     }
 
     /** Remove folders left by builds that never finished (except those in progress). */

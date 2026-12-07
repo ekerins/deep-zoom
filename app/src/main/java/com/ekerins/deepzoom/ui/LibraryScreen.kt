@@ -6,7 +6,29 @@ import android.graphics.Matrix
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -91,6 +113,10 @@ fun LibraryScreen(vm: AppViewModel, onOpen: () -> Unit) {
     var confirmClear by remember { mutableStateOf(false) }
     var info by remember { mutableStateOf<PyramidMeta?>(null) }
     var confirmDelete by remember { mutableStateOf<PyramidMeta?>(null) }
+    val gridState = rememberLazyGridState()
+    val reorder = remember { ReorderState() }
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     // On tablets the Open button goes in the top bar, well clear of the taskbar.
     val wide = LocalConfiguration.current.screenWidthDp >= 600
 
@@ -145,22 +171,57 @@ fun LibraryScreen(vm: AppViewModel, onOpen: () -> Unit) {
             EmptyLibrary(Modifier.padding(pad))
         } else {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Adaptive(170.dp),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = pad.calculateTopPadding() + 4.dp, bottom = pad.calculateBottomPadding() + if (wide) 24.dp else 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize()
+                    .onGloballyPositioned { reorder.gridBounds = it.boundsInRoot() }
+                    .pointerInput(Unit) {
+                        reorderGestures(
+                            reorder,
+                            onPick = { key ->
+                                vm.dragging = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                scope.launch { reorder.autoScroll(gridState) { reorder.retarget(vm::moveEntry) } }
+                            },
+                            onMove = { reorder.retarget(vm::moveEntry) },
+                            onDrop = { key, moved ->
+                                vm.dragging = false
+                                if (moved) vm.saveOrder() else reorder.menuKey = key
+                            },
+                        )
+                    },
             ) {
                 items(visibleJobs, key = { "job-" + it.key }, span = { GridItemSpan(maxLineSpan) }) { job ->
                     JobCard(job, onOpen = { vm.openKey(job.key) }, onCancel = { BuildManager.cancel(job.key) },
                         onDismiss = { BuildManager.dismiss(job.key) })
                 }
                 items(entries, key = { it.key }) { meta ->
+                    val dragged = reorder.dragKey == meta.key
+                    DisposableEffect(meta.key) { onDispose { reorder.rects.remove(meta.key) } }
                     EntryCard(
                         meta, vm.library,
                         onClick = { vm.openKey(meta.key) },
                         onInfo = { info = meta },
                         onDelete = { confirmDelete = meta },
+                        menuOpen = reorder.menuKey == meta.key,
+                        onMenu = { open -> reorder.menuKey = if (open) meta.key else null },
+                        modifier = (if (dragged) Modifier.zIndex(1f) else Modifier.animateItem())
+                            .onGloballyPositioned { reorder.rects[meta.key] = it.boundsInRoot() }
+                            .graphicsLayer {
+                                if (dragged) {
+                                    val o = reorder.dragOffset()
+                                    translationX = o.x
+                                    translationY = o.y
+                                    scaleX = 1.05f
+                                    scaleY = 1.05f
+                                    shadowElevation = 16.dp.toPx()
+                                    shape = RoundedCornerShape(12.dp)
+                                    clip = true
+                                }
+                            },
                     )
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -266,14 +327,14 @@ fun jobSummary(job: JobState): String = when (job.status) {
 @Composable
 private fun EntryCard(
     meta: PyramidMeta, library: Library, onClick: () -> Unit, onInfo: () -> Unit, onDelete: () -> Unit,
+    menuOpen: Boolean, onMenu: (Boolean) -> Unit, modifier: Modifier = Modifier,
 ) {
-    var menu by remember { mutableStateOf(false) }
     var thumb by remember(meta.key) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(meta.key) { thumb = withContext(Dispatchers.IO) { loadThumbnail(library, meta) } }
     Card(
         colors = CardDefaults.cardColors(containerColor = SurfaceColor),
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .combinedClickable(onClick = onClick, onLongClick = { menu = true }),
+        modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick),
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(Color0)) {
             thumb?.let {
@@ -289,14 +350,109 @@ private fun EntryCard(
                 )
             }
             Box {
-                IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { onMenu(true) }, modifier = Modifier.size(40.dp)) {
                     Icon(Icons.Filled.MoreVert, "Options", tint = TextSecondary)
                 }
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Details") }, onClick = { menu = false; onInfo() })
-                    DropdownMenuItem(text = { Text("Remove tiles") }, onClick = { menu = false; onDelete() })
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { onMenu(false) }) {
+                    DropdownMenuItem(text = { Text("Details") }, onClick = { onMenu(false); onInfo() })
+                    DropdownMenuItem(text = { Text("Remove tiles") }, onClick = { onMenu(false); onDelete() })
                 }
             }
+        }
+    }
+}
+
+/**
+ * Dragging library cards to rearrange them. Positions are in root coordinates: each card reports
+ * where it is laid out, and the card being dragged is drawn shifted so it stays under the finger.
+ */
+private class ReorderState {
+    var dragKey by mutableStateOf<String?>(null)
+    var menuKey by mutableStateOf<String?>(null)
+    /** Finger position, and where on the card it picked it up (relative to the card's corner). */
+    var pointer by mutableStateOf(Offset.Zero)
+    var grab = Offset.Zero
+    var gridBounds = Rect.Zero
+    val rects = mutableStateMapOf<String, Rect>()
+
+    /** How far the dragged card is drawn from where it's laid out. */
+    fun dragOffset(): Offset {
+        val r = rects[dragKey] ?: return Offset.Zero
+        return pointer - grab - r.topLeft
+    }
+
+    /** Move the dragged card to the place of the card its centre is over. */
+    fun retarget(move: (String, String) -> Unit) {
+        val key = dragKey ?: return
+        val r = rects[key] ?: return
+        val centre = pointer - grab + Offset(r.width / 2f, r.height / 2f)
+        val target = rects.entries.firstOrNull { (k, b) -> k != key && b.contains(centre) }?.key ?: return
+        move(key, target)
+    }
+
+    /** While a card is held near the top or bottom of the list, scroll towards it. */
+    suspend fun autoScroll(grid: LazyGridState, afterScroll: () -> Unit) {
+        while (dragKey != null) {
+            withFrameNanos { }
+            val edge = gridBounds.height * 0.12f
+            val y = pointer.y - gridBounds.top
+            val speed = when {
+                y < edge -> -(edge - y) / edge * 28f
+                y > gridBounds.height - edge -> (y - (gridBounds.height - edge)) / edge * 28f
+                else -> 0f
+            }
+            if (speed != 0f && grid.scrollBy(speed) != 0f) afterScroll()
+        }
+    }
+}
+
+/**
+ * Long-press a card to pick it up, then drag it to rearrange the library. Releasing without
+ * moving opens the card's menu, as a long press did before. Watches the Initial pass so it can
+ * take the gesture away from the card's click and the list's scrolling once a card is picked up.
+ */
+private suspend fun PointerInputScope.reorderGestures(
+    st: ReorderState,
+    onPick: (String) -> Unit,
+    onMove: () -> Unit,
+    onDrop: (key: String, moved: Boolean) -> Unit,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val origin = st.gridBounds.topLeft
+        val downRoot = origin + down.position
+        val key = st.rects.entries.firstOrNull { it.value.contains(downRoot) }?.key ?: return@awaitEachGesture
+        // Wait for a long press: give up if the finger lifts, moves (a scroll or tap) or a second finger lands.
+        val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                val c = ev.changes.firstOrNull { it.id == down.id }
+                if (c == null || !c.pressed || ev.changes.size > 1 || c.isConsumed) return@withTimeoutOrNull false
+                if ((c.position - down.position).getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull false
+            }
+            @Suppress("UNREACHABLE_CODE") false
+        }
+        if (held != null) return@awaitEachGesture
+        val rect = st.rects[key] ?: return@awaitEachGesture
+        st.grab = downRoot - rect.topLeft
+        st.pointer = downRoot
+        st.dragKey = key
+        onPick(key)
+        var moved = false
+        try {
+            while (true) {
+                val ev = awaitPointerEvent(PointerEventPass.Initial)
+                val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                ev.changes.forEach { it.consume() }
+                if (!c.pressed) break
+                val p = origin + c.position
+                if ((p - downRoot).getDistance() > viewConfiguration.touchSlop) moved = true
+                st.pointer = p
+                onMove()
+            }
+        } finally {
+            st.dragKey = null
+            onDrop(key, moved)
         }
     }
 }

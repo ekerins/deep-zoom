@@ -42,9 +42,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** True while a library card is being dragged: refreshes then leave the order alone. */
+    @Volatile var dragging = false
+
     fun refresh() {
         viewModelScope.launch(Dispatchers.IO) {
-            entries.value = library.all()
+            val all = library.all()
+            if (!dragging) entries.value = all
             storage.value = StorageInfo(library.totalBytes(), library.freeBytes())
         }
     }
@@ -137,6 +141,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         screen.value = Screen.LibraryScreen
         refresh()
+    }
+
+    /** Move a picture in the library while it's being dragged (saved when dropped). */
+    fun moveEntry(key: String, toKey: String) {
+        val list = entries.value.toMutableList()
+        val from = list.indexOfFirst { it.key == key }
+        val to = list.indexOfFirst { it.key == toKey }
+        if (from < 0 || to < 0 || from == to) return
+        list.add(to, list.removeAt(from))
+        entries.value = list
+    }
+
+    /** Save the order after a drag. */
+    fun saveOrder() {
+        val keys = entries.value.map { it.key }
+        viewModelScope.launch(Dispatchers.IO) { library.saveOrder(keys) }
     }
 
     fun delete(key: String) {
